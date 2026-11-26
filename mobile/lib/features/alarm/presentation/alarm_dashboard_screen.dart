@@ -1,8 +1,7 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/constants/app_branding.dart';
 import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
@@ -17,126 +16,117 @@ class AlarmDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _AlarmDashboardScreenState extends ConsumerState<AlarmDashboardScreen> {
+  final _phoneCtrl = TextEditingController();
+  final _msgCtrl = TextEditingController();
   late AlarmConfiguration _draft;
-  bool _initializedDraft = false;
-  late TextEditingController _msgCtrl;
-  late TextEditingController _primaryPhoneCtrl;
-  late TextEditingController _altPhoneCtrl;
+  bool _hydrated = false;
+  bool _previewing = false;
+  bool _saving = false;
 
-  static const _alarmLibrary = [
-    ('alarm_standard_siren', 'Standard Security Siren', 'Bundled offline sweeping siren'),
-    ('alarm_electronic_alert', 'Electronic Security Alert', 'Bundled offline dual-tone pulses'),
-    ('alarm_pulsating', 'Pulsating Alarm', 'Bundled offline modulated security tone'),
-    ('alarm_repeating_warning', 'Repeating Warning Tone', 'Bundled offline triple-beep alert'),
-    ('alarm_alternating', 'Alternating Security Alert', 'Bundled offline two-tone security alert'),
-    ('custom_voice', 'Custom Recorded Voice', 'Plays your locally recorded message'),
-    ('imported_audio', 'Imported Audio', 'Plays a locally imported audio file'),
-    ('tts_announcement', 'Text-to-Speech Announcement', 'Speaks recovery message & number offline'),
-    ('combined_siren_voice', 'Combined Siren & Voice Announcement', 'Cycles siren and spoken recovery message'),
+  static const _tones = [
+    ('alarm_standard_siren', 'Standard Security Siren', 'Sharp rising & falling emergency siren', Icons.campaign_rounded),
+    ('alarm_rapid_pulse', 'Rapid Pulse Alert', 'High-urgency repeating security pulse', Icons.graphic_eq_rounded),
+    ('alarm_dual_tone', 'Dual-Tone Klaxon', 'Deep resonant locator horn for crowded spaces', Icons.surround_sound_rounded),
+    ('alarm_high_pitch', 'Piercing Locator Beep', 'High-visibility indoor attention chime', Icons.notifications_active_rounded),
+    ('alarm_urgent_strobe', 'Max Urgent Alarm', 'Maximum-attention theft deterrent siren', Icons.warning_amber_rounded),
   ];
 
   @override
-  void initState() {
-    super.initState();
-    _draft = const AlarmConfiguration();
-    _msgCtrl = TextEditingController();
-    _primaryPhoneCtrl = TextEditingController();
-    _altPhoneCtrl = TextEditingController();
-  }
-
-  @override
   void dispose() {
+    _phoneCtrl.dispose();
     _msgCtrl.dispose();
-    _primaryPhoneCtrl.dispose();
-    _altPhoneCtrl.dispose();
     super.dispose();
   }
 
-  void _syncDraftFromState(AlarmConfiguration cfg) {
-    if (_initializedDraft) return;
-    _draft = cfg;
-    _msgCtrl.text = cfg.customMessage;
-    _primaryPhoneCtrl.text = cfg.primaryRecoveryPhone;
-    _altPhoneCtrl.text = cfg.alternativeRecoveryPhone;
-    _initializedDraft = true;
+  void _toast(String msg, {bool isError = false}) {
+    if (isError) {
+      HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.mediumImpact();
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: isError ? DmsColors.alertRed : const Color(0xFF0F2948),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
-  String? _validatePhone(String value) {
-    final v = value.trim();
-    if (v.isEmpty) return null;
-    final ok = RegExp(r'^(\+254[17]\d{8}|\+\d{8,15}|0[17]\d{8})$').hasMatch(v);
-    return ok ? null : 'Enter valid Kenyan (+254...) or international (+...) number';
+  void _hydrate(AlarmConfiguration cfg) {
+    if (_hydrated) return;
+    _draft = cfg;
+    _phoneCtrl.text = cfg.primaryRecoveryPhone;
+    _msgCtrl.text = cfg.customMessage;
+    _hydrated = true;
   }
 
   Future<void> _save() async {
-    final pErr = _validatePhone(_primaryPhoneCtrl.text);
-    final aErr = _validatePhone(_altPhoneCtrl.text);
-    if (pErr != null || aErr != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(pErr ?? aErr!)),
+    setState(() => _saving = true);
+    try {
+      final updated = _draft.copyWith(
+        primaryRecoveryPhone: _phoneCtrl.text.trim(),
+        customMessage: _msgCtrl.text.trim(),
       );
-      return;
+      await ref.read(dmsControllerProvider.notifier).saveAlarmConfig(updated);
+      if (mounted) {
+        _toast('Alarm sound, volume & return contact saved!');
+      }
+    } catch (e) {
+      if (mounted) _toast('Could not save alarm settings: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    final updated = _draft.copyWith(
-      customMessage: _msgCtrl.text.trim().isEmpty
-          ? (_draft.ttsLanguage == 'sw'
-              ? AppBranding.defaultAnnouncementSw
-              : AppBranding.defaultAnnouncementEn)
-          : _msgCtrl.text.trim(),
-      primaryRecoveryPhone: _primaryPhoneCtrl.text.trim(),
-      alternativeRecoveryPhone: _altPhoneCtrl.text.trim(),
+  }
+
+  Future<void> _previewAlarm() async {
+    HapticFeedback.mediumImpact();
+    setState(() => _previewing = true);
+    final previewCfg = _draft.copyWith(
+      primaryRecoveryPhone: _phoneCtrl.text.trim(),
+      customMessage: _msgCtrl.text.trim(),
     );
-    await ref.read(dmsControllerProvider.notifier).saveAlarmConfig(updated);
-    setState(() => _draft = updated);
+    await ref.read(nativeBridgeProvider).previewAlarm(previewCfg);
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Offline alarm & recovery announcement settings saved.')),
-      );
+      _toast('Playing alarm preview at ${_draft.safeVolumePercent}% volume — tap Stop anytime.');
     }
   }
 
-  Future<void> _restoreDefaults() async {
-    const defaults = AlarmConfiguration();
-    await ref.read(dmsControllerProvider.notifier).saveAlarmConfig(defaults);
-    setState(() {
-      _draft = defaults;
-      _msgCtrl.text = defaults.customMessage;
-      _primaryPhoneCtrl.text = '';
-      _altPhoneCtrl.text = '';
-    });
+  Future<void> _stopPreview() async {
+    HapticFeedback.selectionClick();
+    await ref.read(nativeBridgeProvider).stopAlarm();
     if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Restored default alarm settings.')),
-      );
+      setState(() => _previewing = false);
+      _toast('Alarm preview stopped.');
     }
   }
 
-  Future<void> _importAudioFile() async {
-    final picked = await FilePicker.platform.pickFiles(type: FileType.audio);
-    final path = picked?.files.single.path;
-    if (path != null) {
-      setState(() {
-        _draft = _draft.copyWith(
-          profileId: 'imported_audio',
-          importedAudioPath: path,
-        );
-      });
+  String _toneTitle(String id) {
+    for (final t in _tones) {
+      if (t.$1 == id) return t.$2;
     }
+    return 'Standard Security Siren';
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(dmsControllerProvider);
-    _syncDraftFromState(state.alarmConfig);
-    final bridge = ref.read(nativeBridgeProvider);
+    _hydrate(state.alarmConfig);
 
     return Scaffold(
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        title: const Text('Alarm & Voice'),
+        title: const Text('Loud Alarm & Alert'),
         actions: [
-          TextButton(
-            onPressed: _restoreDefaults,
-            child: const Text('Defaults'),
+          IconButton(
+            tooltip: 'Voice Studio',
+            icon: const Icon(Icons.mic_rounded),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              context.push('/voice-studio');
+            },
           ),
         ],
       ),
@@ -144,223 +134,272 @@ class _AlarmDashboardScreenState extends ConsumerState<AlarmDashboardScreen> {
         child: ListView(
           padding: const EdgeInsets.all(DmsSpacing.md),
           children: [
-            DmsSectionCard(
-              title: 'Offline Audio Preview Player',
+            // 1. Quick Preview Hero Card
+            DmsGlassPanel(
+              borderColor: (_previewing ? DmsColors.alertRed : DmsColors.neonCyan)
+                  .withValues(alpha: 0.65),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    'All default alarms and fallback announcements are bundled locally for 100% offline execution.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 12),
-                  const DmsWaveformBar(color: DmsColors.neonCyan, height: 38),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  Row(
                     children: [
-                      FilledButton.icon(
-                        onPressed: () => bridge.previewAlarm(_draft),
-                        icon: const Icon(Icons.play_arrow),
-                        label: const Text('Preview Alarm'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => bridge.stopAlarm(),
-                        icon: const Icon(Icons.stop),
-                        label: const Text('Stop'),
-                      ),
-                      OutlinedButton.icon(
-                        onPressed: () => bridge.previewVoiceAnnouncement(
-                          _draft.copyWith(
-                            customMessage: _msgCtrl.text,
-                            primaryRecoveryPhone: _primaryPhoneCtrl.text,
-                          ),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: (_previewing ? DmsColors.alertRed : DmsColors.neonCyan)
+                              .withValues(alpha: 0.2),
                         ),
-                        icon: const Icon(Icons.record_voice_over_outlined),
-                        label: const Text('Preview Voice & Number'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: DmsSpacing.md),
-
-            DmsSectionCard(
-              title: 'Alarm Library',
-              trailing: TextButton.icon(
-                onPressed: () => context.push('/voice-studio'),
-                icon: const Icon(Icons.mic_none, size: 18),
-                label: const Text('Voice Studio'),
-              ),
-              child: Column(
-                children: [
-                  ..._alarmLibrary.map((item) {
-                    final (id, title, sub) = item;
-                    return RadioListTile<String>(
-                      contentPadding: EdgeInsets.zero,
-                      dense: true,
-                      value: id,
-                      groupValue: _draft.profileId,
-                      title: Text(title),
-                      subtitle: Text(sub),
-                      onChanged: (val) {
-                        if (val != null) {
-                          setState(() => _draft = _draft.copyWith(profileId: val));
-                        }
-                      },
-                    );
-                  }),
-                  if (_draft.profileId == 'imported_audio')
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: OutlinedButton.icon(
-                        onPressed: _importAudioFile,
-                        icon: const Icon(Icons.audio_file_outlined),
-                        label: Text(
-                          _draft.importedAudioPath.isEmpty
-                              ? 'Select Local Audio File'
-                              : 'Selected: ${_draft.importedAudioPath.split('/').last}',
+                        child: Icon(
+                          _previewing
+                              ? Icons.volume_up_rounded
+                              : Icons.notifications_active_rounded,
+                          color: _previewing ? DmsColors.alertRed : DmsColors.neonCyan,
+                          size: 26,
                         ),
                       ),
-                    ),
-                ],
-              ),
-            ),
-            const SizedBox(height: DmsSpacing.md),
-
-            DmsSectionCard(
-              title: 'Safe Playback & Battery Conservation',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Preview Volume: ${_draft.safeVolumePercent}% (Lost Mode always forces 100% MAX + vibration)'),
-                  Slider(
-                    value: _draft.safeVolumePercent.toDouble().clamp(20, 100),
-                    min: 20,
-                    max: 100,
-                    divisions: 16,
-                    onChanged: (v) =>
-                        setState(() => _draft = _draft.copyWith(safeVolumePercent: v.round())),
-                  ),
-                  Text('Alarm Burst Duration: ${_draft.alarmDurationSec}s'),
-                  Slider(
-                    value: _draft.alarmDurationSec.toDouble(),
-                    min: 10,
-                    max: 90,
-                    divisions: 16,
-                    onChanged: (v) =>
-                        setState(() => _draft = _draft.copyWith(alarmDurationSec: v.round())),
-                  ),
-                  Text('Pause Between Bursts: ${_draft.pauseDurationSec}s'),
-                  Slider(
-                    value: _draft.pauseDurationSec.toDouble(),
-                    min: 10,
-                    max: 120,
-                    divisions: 11,
-                    onChanged: (v) =>
-                        setState(() => _draft = _draft.copyWith(pauseDurationSec: v.round())),
-                  ),
-                  Text('Voice Announcement Every ${_draft.voiceAnnouncementEveryCycles} Cycle(s)'),
-                  Slider(
-                    value: _draft.voiceAnnouncementEveryCycles.toDouble(),
-                    min: 1,
-                    max: 5,
-                    divisions: 4,
-                    onChanged: (v) => setState(
-                      () => _draft = _draft.copyWith(voiceAnnouncementEveryCycles: v.round()),
-                    ),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Battery Conservation Scaling'),
-                    subtitle: const Text(
-                      'Automatically reduces volume and lengthens pause below 15% battery to maximize recovery window.',
-                    ),
-                    value: _draft.batteryConservationEnabled,
-                    onChanged: (v) =>
-                        setState(() => _draft = _draft.copyWith(batteryConservationEnabled: v)),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: DmsSpacing.md),
-
-            DmsSectionCard(
-              title: 'Recovery Message & Contact Number',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  DropdownButtonFormField<String>(
-                    value: _draft.ttsLanguage,
-                    decoration: const InputDecoration(
-                      labelText: 'Announcement Language (Offline TTS / Bundled)',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(value: 'en', child: Text('English (Default)')),
-                      DropdownMenuItem(value: 'sw', child: Text('Kiswahili (Kenya)')),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              _toneTitle(_draft.profileId),
+                              style: const TextStyle(
+                                fontSize: 16.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            Text(
+                              'Volume ${_draft.safeVolumePercent}% • Cycle ${_draft.alarmDurationSec}s • Volume keys blocked in Alert Mode',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: DmsColors.slateGrey,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ],
-                    onChanged: (val) {
-                      if (val == null) return;
-                      setState(() {
-                        _draft = _draft.copyWith(ttsLanguage: val);
-                        _msgCtrl.text = val == 'sw'
-                            ? AppBranding.defaultAnnouncementSw
-                            : AppBranding.defaultAnnouncementEn;
-                      });
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _msgCtrl,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Custom Recovery Message',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _primaryPhoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Primary Recovery Telephone Number (Optional)',
-                      hintText: '+254712345678',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _altPhoneCtrl,
-                    keyboardType: TextInputType.phone,
-                    decoration: const InputDecoration(
-                      labelText: 'Alternative Recovery Number (Optional)',
-                      hintText: '+254700000000',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Display Recovery Number on Lost Screen'),
-                    value: _draft.displayRecoveryPhone,
-                    onChanged: (v) =>
-                        setState(() => _draft = _draft.copyWith(displayRecoveryPhone: v)),
-                  ),
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Announce Recovery Number Digit-by-Digit'),
-                    value: _draft.announceRecoveryPhone,
-                    onChanged: (v) =>
-                        setState(() => _draft = _draft.copyWith(announceRecoveryPhone: v)),
                   ),
                   const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _previewAlarm,
+                          icon: const Icon(Icons.play_arrow_rounded),
+                          label: const Text('Test Sound'),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _stopPreview,
+                          icon: const Icon(Icons.stop_rounded, color: DmsColors.alertRed),
+                          label: const Text('Stop Sound'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: DmsSpacing.md),
+
+            // 2. Choose Alarm Tone
+            DmsSectionCard(
+              title: 'Choose Alarm Siren',
+              accentColor: DmsColors.neonCyan,
+              child: Column(
+                children: [
+                  ..._tones.map((t) {
+                    final selected = _draft.profileId == t.$1;
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(12),
+                        color: selected
+                            ? DmsColors.securityBlue.withValues(alpha: 0.22)
+                            : Colors.white.withValues(alpha: 0.03),
+                        border: Border.all(
+                          color: selected
+                              ? DmsColors.neonCyan
+                              : Colors.white.withValues(alpha: 0.1),
+                        ),
+                      ),
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(
+                          t.$4,
+                          color: selected ? DmsColors.neonCyan : DmsColors.slateGrey,
+                        ),
+                        title: Text(
+                          t.$2,
+                          style: TextStyle(
+                            fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                          ),
+                        ),
+                        subtitle: Text(
+                          t.$3,
+                          style: const TextStyle(fontSize: 11.5, color: DmsColors.slateGrey),
+                        ),
+                        trailing: Icon(
+                          selected
+                              ? Icons.check_circle_rounded
+                              : Icons.radio_button_unchecked_rounded,
+                          color: selected ? DmsColors.neonCyan : DmsColors.slateGrey,
+                        ),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => _draft = _draft.copyWith(profileId: t.$1));
+                        },
+                      ),
+                    );
+                  }),
+                  const SizedBox(height: 4),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/voice-studio');
+                    },
+                    icon: const Icon(Icons.mic_none_rounded, size: 18),
+                    label: Text(
+                      state.voiceRecordings.isEmpty
+                          ? 'Optional: Record Spoken Alert in Voice Studio'
+                          : 'Voice Studio (${state.voiceRecordings.length} local recording)',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: DmsSpacing.md),
+
+            // 3. Volume, Cycle & Spoken Alert Controls
+            DmsSectionCard(
+              title: 'Volume & Spoken Recovery Alert',
+              accentColor: DmsColors.warningAmber,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Alarm Volume',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      DmsStatusChip(
+                        label: '${_draft.safeVolumePercent}%',
+                        color: DmsColors.alertRed,
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: _draft.safeVolumePercent.clamp(50, 100).toDouble(),
+                    min: 50,
+                    max: 100,
+                    divisions: 10,
+                    activeColor: DmsColors.alertRed,
+                    onChanged: (v) => setState(
+                      () => _draft = _draft.copyWith(safeVolumePercent: v.round()),
+                    ),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Siren Burst Duration',
+                          style: TextStyle(fontWeight: FontWeight.w600)),
+                      DmsStatusChip(
+                        label: '${_draft.alarmDurationSec} sec',
+                        color: DmsColors.neonCyan,
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: _draft.alarmDurationSec.clamp(10, 60).toDouble(),
+                    min: 10,
+                    max: 60,
+                    divisions: 10,
+                    onChanged: (v) => setState(
+                      () => _draft = _draft.copyWith(alarmDurationSec: v.round()),
+                    ),
+                  ),
+                  const Divider(height: 12),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Show Return Phone on Alert Screen'),
+                    subtitle: const Text('Allow a finder nearby to see & call your number'),
+                    value: _draft.displayRecoveryPhone,
+                    onChanged: (v) => setState(
+                      () => _draft = _draft.copyWith(displayRecoveryPhone: v),
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Speak Return Phone Aloud'),
+                    subtitle: const Text('Announce your contact number between siren cycles'),
+                    value: _draft.announceRecoveryPhone,
+                    onChanged: (v) => setState(
+                      () => _draft = _draft.copyWith(announceRecoveryPhone: v),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Announcement Language',
+                    style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                  ),
+                  const SizedBox(height: 6),
+                  SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(value: 'en', label: Text('English')),
+                      ButtonSegment(value: 'sw', label: Text('Kiswahili')),
+                    ],
+                    selected: {_draft.ttsLanguage == 'sw' ? 'sw' : 'en'},
+                    onSelectionChanged: (s) => setState(
+                      () => _draft = _draft.copyWith(ttsLanguage: s.first),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: DmsSpacing.md),
+
+            // 4. Lost Screen Return Contact & Message
+            DmsSectionCard(
+              title: 'Return Contact Shown on Alert Screen',
+              accentColor: DmsColors.neonEmerald,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Displayed on the Alert Lock Screen so anyone nearby who finds your phone can call you immediately.',
+                    style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(
+                      labelText: 'Alternate Recovery Phone Number',
+                      hintText: '+254 7XX XXX XXX',
+                      prefixIcon: Icon(Icons.phone_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: _msgCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      labelText: 'Custom Message for Finder (Optional)',
+                      hintText: 'Please call the number above to return this phone.',
+                      prefixIcon: Icon(Icons.message_outlined),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
                   DmsGlowButton(
-                    label: 'Save Alarm & Recovery Settings',
-                    icon: Icons.save_outlined,
-                    onPressed: _save,
+                    label: _saving ? 'Saving Preferences...' : 'Save Alarm Preferences',
+                    icon: Icons.save_rounded,
+                    onPressed: _saving ? null : _save,
                   ),
                 ],
               ),

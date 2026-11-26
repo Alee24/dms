@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_branding.dart';
 import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
+import '../../../shared/providers/dms_providers.dart';
 import '../../authentication/data/future_auth_repository.dart';
 
 /// Animated Mulika Mwizi Launching Screen.
@@ -74,12 +75,16 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
     if (!mounted) return;
     final repo = ref.read(mulikaAccountRepositoryProvider);
     final token = await repo.getToken();
+    final onboardingSeen =
+        await ref.read(dmsDatabaseProvider).getSetting('onboarding_seen');
     if (!mounted) return;
-    if (token == null || token.isEmpty) {
-      context.go('/auth/login');
-    } else {
+    if (token != null && token.isNotEmpty) {
       ref.read(mulikaAccountStateProvider.notifier).refresh();
       context.go('/home');
+    } else if (onboardingSeen != 'true') {
+      context.go('/onboarding');
+    } else {
+      context.go('/auth/login');
     }
   }
 

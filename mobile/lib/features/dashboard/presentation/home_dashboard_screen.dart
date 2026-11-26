@@ -30,14 +30,17 @@ class HomeDashboardScreen extends ConsumerWidget {
       );
   }
 
-  Future<void> _showSubscriptionRequiredDialog(BuildContext context) async {
+  Future<void> _showSubscriptionRequiredDialog(
+    BuildContext context, {
+    String featureName = 'arming DMS Mulika Mwizi',
+  }) async {
     HapticFeedback.heavyImpact();
     await showDialog<void>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Subscription Required'),
-        content: const Text(
-          'You can browse all features freely, but arming Mulika Mwizi requires an active one-time payment or an approved free trial.',
+        title: const Text('Payment Required'),
+        content: Text(
+          'Live activation channels (SMS, WhatsApp, Email) and $featureName are locked until you complete your one-time payment or have an approved free trial.\n\nSafe Demo Mode remains active so you can test the alarm and alert screen right now.',
         ),
         actions: [
           TextButton(
@@ -45,7 +48,7 @@ class HomeDashboardScreen extends ConsumerWidget {
               HapticFeedback.selectionClick();
               Navigator.pop(ctx);
             },
-            child: const Text('Later'),
+            child: const Text('Stay in Demo'),
           ),
           FilledButton.icon(
             onPressed: () {
@@ -68,7 +71,7 @@ class HomeDashboardScreen extends ConsumerWidget {
     bool isSubscribed,
   ) async {
     if (!currentlyArmed && !isSubscribed) {
-      await _showSubscriptionRequiredDialog(context);
+      await _showSubscriptionRequiredDialog(context, featureName: 'arming protection');
       return;
     }
     final next = !currentlyArmed;
@@ -77,8 +80,8 @@ class HomeDashboardScreen extends ConsumerWidget {
       _toast(
         context,
         next
-            ? 'Mulika Mwizi ARMED — Listening for your secret trigger code.'
-            : 'Mulika Mwizi temporarily deactivated (Disarmed).',
+            ? 'DMS Mulika Mwizi ARMED — Listening for your secret alert word.'
+            : 'DMS Mulika Mwizi temporarily deactivated (Disarmed).',
       );
     }
   }
@@ -86,12 +89,20 @@ class HomeDashboardScreen extends ConsumerWidget {
   Future<void> _updateChannels(
     BuildContext context,
     WidgetRef ref, {
+    required bool isSubscribed,
     required bool sms,
     required bool whatsapp,
     required bool email,
     required bool other,
     required String summary,
   }) async {
+    if (!isSubscribed) {
+      await _showSubscriptionRequiredDialog(
+        context,
+        featureName: 'changing live trigger channels',
+      );
+      return;
+    }
     await ref.read(dmsControllerProvider.notifier).setTriggerChannelPreferences(
           smsEnabled: sms,
           whatsappEnabled: whatsapp,
@@ -164,7 +175,7 @@ class HomeDashboardScreen extends ConsumerWidget {
               DmsSpacing.lg,
             ),
             children: [
-              // Subscription Banner if unpaid
+              // Subscription + Active Safe Demo Banner if unpaid
               if (!isSubscribed) ...[
                 InkWell(
                   borderRadius: BorderRadius.circular(14),
@@ -184,17 +195,18 @@ class HomeDashboardScreen extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Payment Required to Arm Protection',
+                                'Demo Mode Active — Pay to Unlock Live Triggers',
                                 style: TextStyle(
                                   fontWeight: FontWeight.w700,
                                   color: Color(0xFFFDE68A),
                                   fontSize: 13,
                                 ),
                               ),
+                              const SizedBox(height: 2),
                               Text(
                                 acc.user == null
-                                    ? 'Sign in and complete payment to activate.'
-                                    : 'Tap here to pay KES ${acc.billing.feeKes.toStringAsFixed(0)} via M-Pesa or request a free trial.',
+                                    ? 'Sign in and complete payment to unlock SMS, WhatsApp & Email triggers.'
+                                    : 'Safe Demo Mode is ready for testing. Tap to pay KES ${acc.billing.feeKes.toStringAsFixed(0)} via M-Pesa or request a free trial.',
                                 style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
                               ),
                             ],
@@ -204,6 +216,34 @@ class HomeDashboardScreen extends ConsumerWidget {
                       ],
                     ),
                   ),
+                ),
+                const SizedBox(height: DmsSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          HapticFeedback.mediumImpact();
+                          context.push('/lost-mode-preview');
+                        },
+                        icon: const Icon(Icons.play_circle_outline_rounded,
+                            size: 18, color: DmsColors.neonCyan),
+                        label: const Text('Try Demo Alert Screen'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          HapticFeedback.mediumImpact();
+                          context.go('/alarm');
+                        },
+                        icon: const Icon(Icons.volume_up_rounded,
+                            size: 18, color: DmsColors.neonEmerald),
+                        label: const Text('Test Alarm Sound'),
+                      ),
+                    ),
+                  ],
                 ),
                 const SizedBox(height: DmsSpacing.md),
               ],
@@ -281,97 +321,168 @@ class HomeDashboardScreen extends ConsumerWidget {
 
               // 3. ACTIVATION CHANNELS & TEMPORARY DEACTIVATION CONTROLS
               DmsSectionCard(
-                title: 'Activation Channels & Controls',
-                accentColor: armed ? DmsColors.alertRed : DmsColors.neonEmerald,
+                title: isSubscribed
+                    ? 'Activation Channels & Controls'
+                    : 'Activation Channels (Locked Until Payment)',
+                accentColor: !isSubscribed
+                    ? DmsColors.warningAmber
+                    : (armed ? DmsColors.alertRed : DmsColors.neonEmerald),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    if (!isSubscribed) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: DmsColors.warningAmber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: DmsColors.warningAmber.withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.lock_rounded,
+                                size: 17, color: DmsColors.warningAmber),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'SMS, WhatsApp, and Email triggers are disabled before payment. Complete payment or activate a free trial to enable live triggers.',
+                                style: TextStyle(fontSize: 12, height: 1.35),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                     // Quick Mode Selector: SMS Only vs SMS + Notifications
-                    Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('SMS Only')),
-                            selected: smsOnly,
-                            onSelected: (_) => _updateChannels(
-                              context,
-                              ref,
-                              sms: true,
-                              whatsapp: false,
-                              email: false,
-                              other: false,
-                              summary: 'Mode set to SMS Only — WhatsApp & Email listeners disabled.',
+                    Opacity(
+                      opacity: isSubscribed ? 1.0 : 0.55,
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('SMS Only')),
+                              selected: isSubscribed && smsOnly,
+                              onSelected: (_) => _updateChannels(
+                                context,
+                                ref,
+                                isSubscribed: isSubscribed,
+                                sms: true,
+                                whatsapp: false,
+                                email: false,
+                                other: false,
+                                summary:
+                                    'Mode set to SMS Only — WhatsApp & Email listeners disabled.',
+                              ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(child: Text('SMS + Notifications')),
-                            selected: !smsOnly,
-                            onSelected: (_) => _updateChannels(
-                              context,
-                              ref,
-                              sms: true,
-                              whatsapp: true,
-                              email: true,
-                              other: true,
-                              summary: 'Mode set to SMS + WhatsApp + Email notifications.',
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(child: Text('SMS + Notifications')),
+                              selected: isSubscribed && !smsOnly,
+                              onSelected: (_) => _updateChannels(
+                                context,
+                                ref,
+                                isSubscribed: isSubscribed,
+                                sms: true,
+                                whatsapp: true,
+                                email: true,
+                                other: true,
+                                summary:
+                                    'Mode set to SMS + WhatsApp + Email notifications.',
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 8),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('SMS Trigger Listener'),
-                      subtitle: const Text('Offline primary trigger via SMS text'),
-                      value: status.smsTriggerEnabled,
-                      onChanged: (v) => _updateChannels(
-                        context,
-                        ref,
-                        sms: v,
-                        whatsapp: status.whatsappTriggerEnabled,
-                        email: status.emailTriggerEnabled,
-                        other: status.otherNotificationsEnabled,
-                        summary: v ? 'SMS trigger enabled.' : 'SMS trigger disabled.',
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('WhatsApp Notifications'),
-                      subtitle: const Text('Allow triggering from WhatsApp messages'),
-                      value: status.whatsappTriggerEnabled,
-                      onChanged: (v) => _updateChannels(
-                        context,
-                        ref,
-                        sms: status.smsTriggerEnabled,
-                        whatsapp: v,
-                        email: status.emailTriggerEnabled,
-                        other: status.otherNotificationsEnabled,
-                        summary: v
-                            ? 'WhatsApp trigger enabled.'
-                            : 'WhatsApp notifications deactivated.',
-                      ),
-                    ),
-                    const Divider(height: 1),
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Email Notifications'),
-                      subtitle: const Text('Allow triggering from Gmail / Email alerts'),
-                      value: status.emailTriggerEnabled,
-                      onChanged: (v) => _updateChannels(
-                        context,
-                        ref,
-                        sms: status.smsTriggerEnabled,
-                        whatsapp: status.whatsappTriggerEnabled,
-                        email: v,
-                        other: status.otherNotificationsEnabled,
-                        summary: v
-                            ? 'Email trigger enabled.'
-                            : 'Email notifications deactivated.',
+                    Opacity(
+                      opacity: isSubscribed ? 1.0 : 0.55,
+                      child: Column(
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: Icon(
+                              isSubscribed ? Icons.sms_outlined : Icons.lock_outline_rounded,
+                              color: isSubscribed ? DmsColors.neonCyan : DmsColors.warningAmber,
+                            ),
+                            title: const Text('SMS Trigger Listener'),
+                            subtitle: Text(
+                              isSubscribed
+                                  ? 'Offline primary trigger via SMS text'
+                                  : 'Disabled before payment',
+                            ),
+                            value: isSubscribed && status.smsTriggerEnabled,
+                            onChanged: (v) => _updateChannels(
+                              context,
+                              ref,
+                              isSubscribed: isSubscribed,
+                              sms: v,
+                              whatsapp: status.whatsappTriggerEnabled,
+                              email: status.emailTriggerEnabled,
+                              other: status.otherNotificationsEnabled,
+                              summary: v ? 'SMS trigger enabled.' : 'SMS trigger disabled.',
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: Icon(
+                              isSubscribed ? Icons.chat_bubble_outline_rounded : Icons.lock_outline_rounded,
+                              color: isSubscribed ? DmsColors.neonEmerald : DmsColors.warningAmber,
+                            ),
+                            title: const Text('WhatsApp Notifications'),
+                            subtitle: Text(
+                              isSubscribed
+                                  ? 'Allow triggering from WhatsApp messages'
+                                  : 'Disabled before payment',
+                            ),
+                            value: isSubscribed && status.whatsappTriggerEnabled,
+                            onChanged: (v) => _updateChannels(
+                              context,
+                              ref,
+                              isSubscribed: isSubscribed,
+                              sms: status.smsTriggerEnabled,
+                              whatsapp: v,
+                              email: status.emailTriggerEnabled,
+                              other: status.otherNotificationsEnabled,
+                              summary: v
+                                  ? 'WhatsApp trigger enabled.'
+                                  : 'WhatsApp notifications deactivated.',
+                            ),
+                          ),
+                          const Divider(height: 1),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: Icon(
+                              isSubscribed ? Icons.email_outlined : Icons.lock_outline_rounded,
+                              color: isSubscribed ? DmsColors.securityBlue : DmsColors.warningAmber,
+                            ),
+                            title: const Text('Email Notifications'),
+                            subtitle: Text(
+                              isSubscribed
+                                  ? 'Allow triggering from Gmail / Email alerts'
+                                  : 'Disabled before payment',
+                            ),
+                            value: isSubscribed && status.emailTriggerEnabled,
+                            onChanged: (v) => _updateChannels(
+                              context,
+                              ref,
+                              isSubscribed: isSubscribed,
+                              sms: status.smsTriggerEnabled,
+                              whatsapp: status.whatsappTriggerEnabled,
+                              email: v,
+                              other: status.otherNotificationsEnabled,
+                              summary: v
+                                  ? 'Email trigger enabled.'
+                                  : 'Email notifications deactivated.',
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     const Divider(height: 1),
@@ -379,11 +490,13 @@ class HomeDashboardScreen extends ConsumerWidget {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Protection Active (Arm / Temporary Pause)'),
                       subtitle: Text(
-                        armed
-                            ? 'Active — waiting for trigger code'
-                            : 'Temporarily deactivated',
+                        !isSubscribed
+                            ? 'Pay or activate trial to arm live protection'
+                            : (armed
+                                ? 'Active — waiting for your secret alert word'
+                                : 'Temporarily deactivated'),
                       ),
-                      value: armed,
+                      value: isSubscribed && armed,
                       activeColor: DmsColors.alertRed,
                       onChanged: (_) => _toggleArm(context, ref, armed, isSubscribed),
                     ),

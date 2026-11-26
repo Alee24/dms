@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:latlong2/latlong.dart';
+import '../../../core/constants/app_branding.dart';
 import '../../../design_system/tokens/dms_colors.dart';
+import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
-import '../../../shared/models/dms_models.dart';
 import '../../../shared/providers/dms_providers.dart';
 
 class LocateDashboardScreen extends ConsumerStatefulWidget {
@@ -17,9 +17,11 @@ class LocateDashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _LocateDashboardScreenState extends ConsumerState<LocateDashboardScreen> {
-  final _serverUrlCtrl = TextEditingController(text: 'https://recovery.dms.example.com');
-  bool _enrolling = false;
-  String? _issuedRecoveryCredential;
+  final _serverUrlCtrl = TextEditingController(text: AppBranding.defaultServerUrl);
+  bool _consentChecked = false;
+  bool _busy = false;
+  String? _issuedCredential;
+  String? _statusMsg;
 
   @override
   void dispose() {
@@ -27,22 +29,89 @@ class _LocateDashboardScreenState extends ConsumerState<LocateDashboardScreen> {
     super.dispose();
   }
 
+  void _toast(String msg, {bool isError = false}) {
+    if (isError) {
+      HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.mediumImpact();
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: isError ? DmsColors.alertRed : const Color(0xFF0F2948),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  Future<void> _captureNow() async {
+    setState(() => _busy = true);
+    try {
+      final res = await ref.read(nativeBridgeProvider).testGpsAcquisition();
+      await ref.read(dmsControllerProvider.notifier).refreshAll();
+      final ok = res['success'] == true || res['latitude'] != null;
+      final lat = (res['latitude'] as num?)?.toDouble();
+      final lng = (res['longitude'] as num?)?.toDouble();
+      final acc = (res['accuracyMeters'] as num?)?.toDouble() ?? 0.0;
+      final msg = (ok && lat != null && lng != null)
+          ? 'GPS fix acquired: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)} (±${acc.toStringAsFixed(0)}m)'
+          : 'Could not acquire GPS fix — ensure Location is enabled on your phone.';
+      setState(() => _statusMsg = msg);
+      if (mounted) _toast(msg, isError: !(ok && lat != null && lng != null));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _enroll() async {
-    setState(() {
-      _enrolling = true;
-      _issuedRecoveryCredential = null;
-    });
+    if (!_consentChecked) {
+      _toast('Please confirm consent before linking with the Recovery Portal.', isError: true);
+      return;
+    }
+    setState(() => _busy = true);
     try {
       final res = await ref
           .read(dmsControllerProvider.notifier)
           .enrollInRecoveryPortal(_serverUrlCtrl.text.trim());
-      setState(() => _issuedRecoveryCredential = res.recoveryPortalCredential);
+      setState(() {
+        _issuedCredential = res.recoveryPortalCredential;
+        _statusMsg = 'Device enrolled! Save your Recovery Credential safely off this phone.';
+      });
+      if (mounted) _toast('Recovery Portal linked successfully!');
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
-      }
+      setState(() => _statusMsg = 'Enrollment failed: $e');
+      if (mounted) _toast('Enrollment failed: $e', isError: true);
     } finally {
-      if (mounted) setState(() => _enrolling = false);
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _syncNow() async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(nativeBridgeProvider).triggerImmediateSync();
+      await ref.read(dmsControllerProvider.notifier).refreshAll();
+      const msg = 'Recovery sync triggered with mulika.kkdes.co.ke.';
+      setState(() => _statusMsg = msg);
+      if (mounted) _toast(msg);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _unenroll() async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(dmsControllerProvider.notifier).unenrollFromRecoveryPortal(purge: true);
+      setState(() {
+        _issuedCredential = null;
+        _statusMsg = 'Unenrolled and purged remote recovery records.';
+      });
+      if (mounted) _toast('Unenrolled from Recovery Portal and purged remote records.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
     }
   }
 
@@ -51,254 +120,228 @@ class _LocateDashboardScreenState extends ConsumerState<LocateDashboardScreen> {
     final state = ref.watch(dmsControllerProvider);
     final status = state.status;
     final loc = status.lastKnownLocation;
-    final bridge = ref.read(nativeBridgeProvider);
-
-    final lastSyncText = status.lastSyncTimestampMs > 0
-        ? DateFormat.yMMMd().add_jm().format(
-            DateTime.fromMillisecondsSinceEpoch(status.lastSyncTimestampMs),
-          )
-        : 'Never synchronized';
+    final mapCenter = loc != null
+        ? LatLng(loc.latitude, loc.longitude)
+        : const LatLng(-1.286389, 36.817223);
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Locate & Recovery Sync')),
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(title: const Text('Locate & Recovery Map')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(DmsSpacing.md),
           children: [
-            DmsSectionCard(
-              title: 'Last Known Recovery Location (Real GNSS)',
-              trailing: DmsStatusChip(
-                label: status.gpsProviderEnabled ? 'GNSS ENABLED' : 'GPS OFF',
-                color: status.gpsProviderEnabled
-                    ? DmsColors.neonEmerald
-                    : DmsColors.warningAmber,
-              ),
-              child: loc == null
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'No recovery coordinates captured yet. Mulika Mwizi collects real GNSS/GPS coordinates only during active Lost Mode or when you manually capture a fix below.',
-                        ),
-                        const SizedBox(height: 12),
-                        OutlinedButton.icon(
-                          onPressed: () async {
-                            final fix = await bridge.testGpsAcquisition();
-                            await ref.read(dmsControllerProvider.notifier).refreshAll();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    fix['success'] == true
-                                        ? 'Real GPS fix saved: ${fix['latitude']}, ${fix['longitude']}'
-                                        : '${fix['error']}',
-                                  ),
-                                ),
-                              );
-                            }
-                          },
-                          icon: const Icon(Icons.my_location),
-                          label: const Text('Acquire Real GPS Fix Now'),
-                        ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          '${loc.latitude.toStringAsFixed(6)}, ${loc.longitude.toStringAsFixed(6)}',
-                          style: const TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text('Accuracy: ±${loc.accuracyMeters.round()} meters • Provider: ${loc.provider.toUpperCase()}'),
-                        Text('Recorded Timestamp: ${loc.recordedAt}'),
-                        const SizedBox(height: 10),
-                        if (status.hasInternet)
-                          SizedBox(
-                            height: 200,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: FlutterMap(
-                                options: MapOptions(
-                                  initialCenter: LatLng(loc.latitude, loc.longitude),
-                                  initialZoom: 15,
-                                ),
-                                children: [
-                                  TileLayer(
-                                    urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                                    userAgentPackageName: 'ke.co.kkdes.dms',
-                                  ),
-                                  MarkerLayer(
-                                    markers: [
-                                      Marker(
-                                        point: LatLng(loc.latitude, loc.longitude),
-                                        width: 36,
-                                        height: 36,
-                                        child: const Icon(
-                                          Icons.location_pin,
-                                          color: DmsColors.alertRed,
-                                          size: 36,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          )
-                        else
-                          const Text(
-                            'Offline mode: coordinates are displayed directly from encrypted local storage without requiring online map tiles.',
-                            style: TextStyle(fontSize: 12, color: DmsColors.slateGrey),
-                          ),
-                        const SizedBox(height: 10),
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            Clipboard.setData(
-                              ClipboardData(text: '${loc.latitude}, ${loc.longitude}'),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Coordinates copied.')),
-                            );
-                          },
-                          icon: const Icon(Icons.copy, size: 18),
-                          label: const Text('Copy Coordinates'),
-                        ),
-                      ],
-                    ),
-            ),
-            const SizedBox(height: DmsSpacing.md),
-
-            DmsSectionCard(
-              title: 'Synchronization Status & Reporting Frequency',
-              child: Column(
+            // 1. Privacy Transparency Banner
+            DmsGlassPanel(
+              borderColor: DmsColors.neonCyan.withValues(alpha: 0.45),
+              padding: const EdgeInsets.all(12),
+              child: const Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Active Recovery Incident: ${status.activeIncidentId ?? 'None'}'),
-                  Text('Pending Offline Location Records: ${status.pendingLocationCount}'),
-                  Text('Last Successful Upload: $lastSyncText'),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<int>(
-                    value: state.reportingIntervalSec,
-                    decoration: const InputDecoration(
-                      labelText: 'Target Lost Mode Reporting Interval',
-                      border: OutlineInputBorder(),
+                  Icon(Icons.privacy_tip_outlined, color: DmsColors.neonCyan, size: 20),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Zero Continuous Tracking: GPS stays OFF while DMS Mulika Mwizi is idle. Location updates activate ONLY when your secret alert key triggers Lost Mode, or when you manually tap "Test GPS Fix" below.',
+                      style: TextStyle(fontSize: 12.5, height: 1.4),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 30, child: Text('30 seconds (Adaptive High)')),
-                      DropdownMenuItem(value: 60, child: Text('60 seconds (Balanced Default)')),
-                      DropdownMenuItem(value: 120, child: Text('120 seconds (Battery Saver)')),
-                      DropdownMenuItem(value: 300, child: Text('300 seconds (Extended Window)')),
-                    ],
-                    onChanged: (v) {
-                      if (v != null) {
-                        ref.read(dmsControllerProvider.notifier).setReportingInterval(v);
-                      }
-                    },
                   ),
-                  const SizedBox(height: 10),
-                  if (status.portalEnrolled)
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        await bridge.triggerImmediateSync();
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Queued pending recovery location sync.')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.sync),
-                      label: const Text('Sync Pending Records Now'),
-                    ),
                 ],
               ),
             ),
             const SizedBox(height: DmsSpacing.md),
 
+            // 2. Interactive Map & Quick GPS Fix Card
             DmsSectionCard(
-              title: 'Optional Read-Only Recovery Portal Enrollment',
+              title: 'Device Location Preview',
+              accentColor: DmsColors.neonEmerald,
               trailing: DmsStatusChip(
-                label: status.portalEnrolled ? 'ENROLLED' : 'LOCAL ONLY',
-                color: status.portalEnrolled
-                    ? DmsColors.protectedGreen
-                    : DmsColors.slateGrey,
+                label: loc != null ? '±${loc.accuracyMeters.toStringAsFixed(0)}m' : 'Idle',
+                color: loc != null ? DmsColors.neonEmerald : DmsColors.slateGrey,
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Enrolling allows your device to upload Lost Mode GPS fixes to the read-only Recovery Portal whenever internet becomes available. No user account is required and the server can never control your phone.',
-                    style: TextStyle(fontSize: 12, color: DmsColors.slateGrey),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(14),
+                    child: SizedBox(
+                      height: 220,
+                      child: FlutterMap(
+                        options: MapOptions(
+                          initialCenter: mapCenter,
+                          initialZoom: loc != null ? 15.5 : 11.5,
+                        ),
+                        children: [
+                          TileLayer(
+                            urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                            userAgentPackageName: AppBranding.packageId,
+                          ),
+                          if (loc != null)
+                            MarkerLayer(
+                              markers: [
+                                Marker(
+                                  point: mapCenter,
+                                  width: 44,
+                                  height: 44,
+                                  child: const Icon(
+                                    Icons.location_on_rounded,
+                                    color: DmsColors.alertRed,
+                                    size: 40,
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Text('Device ID: ${status.appDeviceId}', style: const TextStyle(fontFamily: 'monospace', fontSize: 12)),
-                  const SizedBox(height: 10),
+                  if (loc != null)
+                    Text(
+                      'Last Fix: ${loc.latitude.toStringAsFixed(5)}, ${loc.longitude.toStringAsFixed(5)}  •  Battery ${loc.batteryPercent ?? status.batteryPercent}%',
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 12,
+                        color: DmsColors.neonCyan,
+                      ),
+                    )
+                  else
+                    const Text(
+                      'No GPS coordinates recorded yet. Tap below to verify GPS reception.',
+                      style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                    ),
+                  const SizedBox(height: 12),
+                  DmsGlowButton(
+                    label: _busy ? 'Acquiring GPS Fix...' : 'Test GPS Fix Now',
+                    icon: Icons.my_location_rounded,
+                    onPressed: _busy ? null : _captureNow,
+                  ),
+                  if (_statusMsg != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _statusMsg!,
+                      style: const TextStyle(fontSize: 12, color: DmsColors.neonCyan),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: DmsSpacing.md),
+
+            // 3. Recovery Portal Cloud Sync (Optional, Collapsible)
+            DmsGlassPanel(
+              padding: EdgeInsets.zero,
+              child: ExpansionTile(
+                initiallyExpanded: status.portalEnrolled,
+                shape: const Border(),
+                collapsedShape: const Border(),
+                leading: Icon(
+                  status.portalEnrolled
+                      ? Icons.cloud_done_rounded
+                      : Icons.cloud_upload_outlined,
+                  color: status.portalEnrolled
+                      ? DmsColors.neonEmerald
+                      : DmsColors.neonCyan,
+                ),
+                title: const Text(
+                  'Web Recovery Portal Sync',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                ),
+                subtitle: Text(
+                  status.portalEnrolled
+                      ? 'Linked • ${status.pendingLocationCount} pending upload(s)'
+                      : 'Optional: view triggered GPS map at mulika.kkdes.co.ke',
+                  style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                children: [
                   if (!status.portalEnrolled) ...[
+                    const Text(
+                      'Enroll your device if you want triggered Alert Mode GPS updates uploaded securely over HTTPS to your read-only Recovery Portal.',
+                      style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                    ),
+                    const SizedBox(height: 10),
                     TextField(
                       controller: _serverUrlCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Recovery Server HTTPS URL',
-                        border: OutlineInputBorder(),
+                        labelText: 'Recovery Server URL',
+                        prefixIcon: Icon(Icons.link_rounded),
                       ),
                     ),
-                    const SizedBox(height: 10),
-                    FilledButton.icon(
-                      onPressed: _enrolling ? null : _enroll,
-                      icon: const Icon(Icons.cloud_upload_outlined),
-                      label: Text(_enrolling ? 'Enrolling...' : 'Enroll Device (Account-Free)'),
+                    const SizedBox(height: 6),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: _consentChecked,
+                      onChanged: (v) => setState(() => _consentChecked = v ?? false),
+                      title: const Text(
+                        'I consent to uploading GPS coordinates ONLY while Alert Mode is active.',
+                        style: TextStyle(fontSize: 12.5),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: _busy ? null : _enroll,
+                        icon: const Icon(Icons.cloud_done_outlined, size: 18),
+                        label: const Text('Enroll in Recovery Portal'),
+                      ),
                     ),
                   ] else ...[
-                    Text('Server: ${status.serverBaseUrl ?? 'Configured'}'),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: () async {
-                        await ref
-                            .read(dmsControllerProvider.notifier)
-                            .unenrollFromRecoveryPortal(purge: true);
-                        if (context.mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Device unenrolled and remote recovery records purged.')),
-                          );
-                        }
-                      },
-                      icon: const Icon(Icons.link_off, color: DmsColors.alertRed),
-                      label: const Text('Unenroll & Purge Remote Data'),
-                    ),
-                  ],
-                  if (_issuedRecoveryCredential != null) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: DmsColors.warningAmber.withValues(alpha: 0.14),
-                        border: Border.all(color: DmsColors.warningAmber),
-                        borderRadius: BorderRadius.circular(8),
+                    if (_issuedCredential != null) ...[
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        margin: const EdgeInsets.only(bottom: 10),
+                        decoration: BoxDecoration(
+                          color: DmsColors.neonEmerald.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: SelectableText(
+                                'Recovery Code: $_issuedCredential',
+                                style: const TextStyle(
+                                  fontFamily: 'monospace',
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.copy_rounded, size: 18),
+                              onPressed: () {
+                                Clipboard.setData(
+                                  ClipboardData(text: _issuedCredential!),
+                                );
+                                _toast('Recovery portal code copied!');
+                              },
+                            ),
+                          ],
+                        ),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'SAVE THIS OWNER RECOVERY PORTAL CREDENTIAL OFF-DEVICE NOW (shown once):',
-                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12),
+                    ],
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: _busy ? null : _syncNow,
+                            icon: const Icon(Icons.sync_rounded, size: 18),
+                            label: const Text('Sync Now'),
                           ),
-                          const SizedBox(height: 6),
-                          SelectableText(
-                            _issuedRecoveryCredential!,
-                            style: const TextStyle(fontFamily: 'monospace', fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: DmsColors.alertRed,
+                            ),
+                            onPressed: _busy ? null : _unenroll,
+                            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                            label: const Text('Unenroll'),
                           ),
-                          TextButton.icon(
-                            onPressed: () {
-                              Clipboard.setData(ClipboardData(text: _issuedRecoveryCredential!));
-                            },
-                            icon: const Icon(Icons.copy, size: 16),
-                            label: const Text('Copy Credential'),
-                          ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ],
                 ],

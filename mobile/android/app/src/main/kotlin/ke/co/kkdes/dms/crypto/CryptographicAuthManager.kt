@@ -81,6 +81,7 @@ class CryptographicAuthManager(context: Context) {
         val ed = directBootVerifierPrefs.edit()
         prefs.getString(KEY_CUSTOM_PASSPHRASE_SALT, null)?.let { ed.putString(KEY_CUSTOM_PASSPHRASE_SALT, it) }
         prefs.getString(KEY_CUSTOM_PASSPHRASE_HASH, null)?.let { ed.putString(KEY_CUSTOM_PASSPHRASE_HASH, it) }
+        prefs.getString(KEY_CUSTOM_PREFILTER_HEX, null)?.let { ed.putString(KEY_CUSTOM_PREFILTER_HEX, it) }
         prefs.getString(KEY_RECOVERY_PIN_SALT, null)?.let { ed.putString(KEY_RECOVERY_PIN_SALT, it) }
         prefs.getString(KEY_RECOVERY_PIN_HASH, null)?.let { ed.putString(KEY_RECOVERY_PIN_HASH, it) }
         ed.apply()
@@ -107,26 +108,30 @@ class CryptographicAuthManager(context: Context) {
     }
 
     /**
-     * Configures the owner's memorable custom DMS command key (e.g. "Alex", birthday, phrase).
-     * Normalized (trimmed + lowercase) so autocorrect/capitalization on another phone won't break recovery.
-     * Stored strictly as salted PBKDF2-HMAC-SHA256 in Android Keystore — never plaintext.
+     * Configures the owner's custom secret alert word, sentence, or series of numbers.
+     * No "DMS activate" prefix is required when sending it.
+     * Normalized (trimmed, collapsed whitespace, lowercase) so capitalization/autocorrect won't break recovery.
+     * Stored strictly as salted PBKDF2-HMAC-SHA256 (120k rounds) + 2-byte salted SHA-256 fast pre-filter — never plaintext.
      */
     fun configureCustomPassphrase(passphrase: String) {
-        val normalized = passphrase.trim().lowercase()
-        require(normalized.length >= 4) { "Custom key must be at least 4 characters long." }
+        val normalized = normalizePhrase(passphrase)
+        require(normalized.length >= 4) { "Alert word/phrase must be at least 4 characters long." }
         val salt = ByteArray(24).also { secureRandom.nextBytes(it) }
         val hash = pbkdf2Hash(normalized, salt)
+        val prefilterHex = computePrefilterHex(normalized, salt)
         val saltB64 = Base64.encodeToString(salt, Base64.NO_WRAP)
         val hashB64 = Base64.encodeToString(hash, Base64.NO_WRAP)
         prefs.edit()
             .putString(KEY_CUSTOM_PASSPHRASE_SALT, saltB64)
             .putString(KEY_CUSTOM_PASSPHRASE_HASH, hashB64)
+            .putString(KEY_CUSTOM_PREFILTER_HEX, prefilterHex)
             .putInt(KEY_FAILED_SMS_COUNT, 0)
             .putLong(KEY_SMS_LOCKOUT_UNTIL, 0L)
             .apply()
         directBootVerifierPrefs.edit()
             .putString(KEY_CUSTOM_PASSPHRASE_SALT, saltB64)
             .putString(KEY_CUSTOM_PASSPHRASE_HASH, hashB64)
+            .putString(KEY_CUSTOM_PREFILTER_HEX, prefilterHex)
             .apply()
     }
 
@@ -134,11 +139,30 @@ class CryptographicAuthManager(context: Context) {
         prefs.edit()
             .remove(KEY_CUSTOM_PASSPHRASE_SALT)
             .remove(KEY_CUSTOM_PASSPHRASE_HASH)
+            .remove(KEY_CUSTOM_PREFILTER_HEX)
             .apply()
         directBootVerifierPrefs.edit()
             .remove(KEY_CUSTOM_PASSPHRASE_SALT)
             .remove(KEY_CUSTOM_PASSPHRASE_HASH)
+            .remove(KEY_CUSTOM_PREFILTER_HEX)
             .apply()
+    }
+
+    /**
+     * Fast constant-memory pre-filter (<0.05ms) to check if an incoming message or line
+     * could be the owner's freeform secret alert word, sentence, or series of numbers
+     * (or "STOP/OFF/DEACTIVATE/CANCEL <secret>") without storing plaintext or slowing down normal messages.
+     */
+    fun matchesFreeformCandidate(rawMessage: String): Boolean {
+        val store = activeVerifierPrefs()
+        val saltB64 = store.getString(KEY_CUSTOM_PASSPHRASE_SALT, null) ?: return false
+        val prefilterHex = store.getString(KEY_CUSTOM_PREFILTER_HEX, null) ?: return false
+        val saltBytes = runCatching { Base64.decode(saltB64, Base64.NO_WRAP) }.getOrNull() ?: return false
+
+        val candidates = extractFreeformCandidates(rawMessage)
+        return candidates.any { (_, phrase) ->
+            computePrefilterHex(phrase, saltBytes) == prefilterHex
+        }
     }
 
     fun hasEmergencyRecoveryPinConfigured(): Boolean {
@@ -253,18 +277,18 @@ class CryptographicAuthManager(context: Context) {
         }
 
         val cleaned = rawMessage.trim()
-        // 1. Check Custom Memorable Command format: "DMS ACTIVATE <key>" or "DMS DEACTIVATE <key>"
+        // 1. Check Legacy Custom Command format: "DMS ACTIVATE <key>" or "DMS DEACTIVATE <key>"
         val customMatch = CUSTOM_CMD_REGEX.find(cleaned)
         if (customMatch != null) {
             val action = customMatch.groupValues[1].uppercase()
-            val candidateKey = customMatch.groupValues[2].trim().lowercase()
+            val candidateKey = normalizePhrase(customMatch.groupValues[2])
 
             val saltB64 = store.getString(KEY_CUSTOM_PASSPHRASE_SALT, null)
             val hashB64 = store.getString(KEY_CUSTOM_PASSPHRASE_HASH, null)
             if (saltB64.isNullOrBlank() || hashB64.isNullOrBlank()) {
                 return VerificationResult.Rejected(
                     "CUSTOM_KEY_UNCONFIGURED",
-                    "No custom DMS key has been configured on this device."
+                    "No custom alert word/key has been configured on this device."
                 )
             }
 
@@ -280,7 +304,6 @@ class CryptographicAuthManager(context: Context) {
 
             val expectedHash = Base64.decode(hashB64, Base64.NO_WRAP)
             val saltBytes = Base64.decode(saltB64, Base64.NO_WRAP)
-            // Support exact phrase, trimmed trailing punctuation, or leading token (e.g. email signatures)
             val candidates = linkedSetOf(
                 candidateKey,
                 candidateKey.trimEnd('.', '!', ',', ';', ':', '?'),
@@ -296,7 +319,7 @@ class CryptographicAuthManager(context: Context) {
                 recordFailedSmsAttempt(nowMs)
                 return VerificationResult.Rejected(
                     "INVALID_CUSTOM_KEY",
-                    "Custom DMS command key verification failed."
+                    "Custom alert key verification failed."
                 )
             }
 
@@ -310,10 +333,53 @@ class CryptographicAuthManager(context: Context) {
             return VerificationResult.Valid(action = action, nonce = "CUSTOM_KEY")
         }
 
+        // 1b. Check Freeform Secret Alert Word, Sentence, or Series of Numbers (NO "DMS activate" prefix required!)
+        // Sending "<your secret>" activates; sending "STOP <your secret>" / "OFF <your secret>" / "DEACTIVATE <your secret>" deactivates.
+        val saltB64Free = store.getString(KEY_CUSTOM_PASSPHRASE_SALT, null)
+        val hashB64Free = store.getString(KEY_CUSTOM_PASSPHRASE_HASH, null)
+        if (!saltB64Free.isNullOrBlank() && !hashB64Free.isNullOrBlank()) {
+            val expectedHash = Base64.decode(hashB64Free, Base64.NO_WRAP)
+            val saltBytes = Base64.decode(saltB64Free, Base64.NO_WRAP)
+            val prefilterHex = store.getString(KEY_CUSTOM_PREFILTER_HEX, null)
+            val freeCandidates = extractFreeformCandidates(cleaned)
+
+            for ((action, phrase) in freeCandidates) {
+                if (prefilterHex != null && computePrefilterHex(phrase, saltBytes) != prefilterHex) {
+                    continue
+                }
+                val candidateHash = pbkdf2Hash(phrase, saltBytes)
+                if (MessageDigest.isEqual(expectedHash, candidateHash)) {
+                    val lastAction = store.getString(KEY_LAST_DEDUP_ACTION, null)
+                    val lastActionMs = store.getLong(KEY_LAST_DEDUP_MS, 0L)
+                    if (lastAction == action && (nowMs - lastActionMs) < 12_000L) {
+                        return VerificationResult.Rejected(
+                            "DUPLICATE_DEBOUNCED",
+                            "Duplicate $action command received within debounce window; already processed."
+                        )
+                    }
+                    store.edit()
+                        .putString(KEY_LAST_DEDUP_ACTION, action)
+                        .putLong(KEY_LAST_DEDUP_MS, nowMs)
+                        .putInt(KEY_FAILED_SMS_COUNT, 0)
+                        .putLong(KEY_SMS_LOCKOUT_UNTIL, 0L)
+                        .apply()
+                    return VerificationResult.Valid(action = action, nonce = "SECRET_WORD")
+                }
+            }
+        }
+
+        // If message doesn't look like a DMS1 command either, silently ignore (e.g. rare 1/65536 pre-filter collision)
+        if (!DMS1_CMD_REGEX.containsMatchIn(cleaned) && !cleaned.uppercase().startsWith("DMS1 ")) {
+            return VerificationResult.Rejected(
+                "IGNORED_NON_DMS",
+                "Message did not match saved alert word."
+            )
+        }
+
         if (!isUserUnlocked()) {
             return VerificationResult.Rejected(
                 "DIRECT_BOOT_LOCKED",
-                "Use your Custom Key (DMS DEACTIVATE <key>) while device is in Direct Boot before first unlock."
+                "Use your Secret Alert Key (STOP <your key>) while device is in Direct Boot before first unlock."
             )
         }
 
@@ -438,16 +504,20 @@ class CryptographicAuthManager(context: Context) {
         if (lockoutUntil > nowMs) return false
 
         val trimmed = input.trim()
-        // 0. Also accept the owner's configured Custom DMS Key (e.g. "DMS deactivate <key>" or "<key>")
+        // 0. Also accept the owner's configured Secret Alert Word/Phrase (or "STOP <key>" / "DMS deactivate <key>")
         val customSaltB64 = store.getString(KEY_CUSTOM_PASSPHRASE_SALT, null)
         val customHashB64 = store.getString(KEY_CUSTOM_PASSPHRASE_HASH, null)
         if (!customSaltB64.isNullOrBlank() && !customHashB64.isNullOrBlank()) {
             val expectedCustom = Base64.decode(customHashB64, Base64.NO_WRAP)
             val customSalt = Base64.decode(customSaltB64, Base64.NO_WRAP)
-            val normalizedDirect = trimmed.lowercase()
+            val normalizedDirect = normalizePhrase(trimmed)
             val strippedDeact = normalizedDirect
                 .removePrefix("dms deactivate")
                 .removePrefix("mulika deactivate")
+                .removePrefix("deactivate")
+                .removePrefix("stop")
+                .removePrefix("off")
+                .removePrefix("cancel")
                 .trim()
             for (candidate in setOf(normalizedDirect, strippedDeact).filter { it.isNotBlank() }) {
                 if (MessageDigest.isEqual(expectedCustom, pbkdf2Hash(candidate, customSalt))) {
@@ -557,6 +627,49 @@ class CryptographicAuthManager(context: Context) {
         return digest.take(8).joinToString("") { "%02X".format(it) }
     }
 
+    private fun normalizePhrase(raw: String): String {
+        return raw.trim().lowercase().replace(Regex("\\s+"), " ")
+    }
+
+    private fun computePrefilterHex(normalizedPhrase: String, salt: ByteArray): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        md.update(salt)
+        md.update(normalizedPhrase.toByteArray(Charsets.UTF_8))
+        val digest = md.digest()
+        return "%02x%02x".format(digest[0], digest[1])
+    }
+
+    private fun extractFreeformCandidates(rawMessage: String): List<Pair<String, String>> {
+        val result = linkedSetOf<Pair<String, String>>()
+        val lines = mutableListOf<String>()
+        val trimmedAll = rawMessage.trim()
+        if (trimmedAll.isNotEmpty()) lines.add(trimmedAll)
+        rawMessage.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(8)
+            .forEach { lines.add(it) }
+
+        val deactPrefixes = listOf("stop ", "off ", "deactivate ", "cancel ")
+        for (line in lines) {
+            val norm = normalizePhrase(line)
+            if (norm.length < 4) continue
+            val stripped = norm.trimEnd('.', '!', ',', ';', ':', '?').trim()
+            // Check deactivation prefixes first so "STOP <secret>" deactivates rather than activates
+            for (prefix in deactPrefixes) {
+                if (norm.startsWith(prefix)) {
+                    val rest = norm.removePrefix(prefix).trim()
+                    val restStripped = rest.trimEnd('.', '!', ',', ';', ':', '?').trim()
+                    if (rest.length >= 4) result.add("DEACTIVATE" to rest)
+                    if (restStripped.length >= 4) result.add("DEACTIVATE" to restStripped)
+                }
+            }
+            result.add("ACTIVATE" to norm)
+            if (stripped.length >= 4) result.add("ACTIVATE" to stripped)
+        }
+        return result.toList()
+    }
+
     private fun pbkdf2Hash(secret: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(secret.toCharArray(), salt, 120_000, 256)
         val factory = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
@@ -583,6 +696,7 @@ class CryptographicAuthManager(context: Context) {
         private const val KEY_SMS_HMAC_SECRET = "sms_hmac_secret"
         private const val KEY_CUSTOM_PASSPHRASE_SALT = "custom_passphrase_salt"
         private const val KEY_CUSTOM_PASSPHRASE_HASH = "custom_passphrase_hash"
+        private const val KEY_CUSTOM_PREFILTER_HEX = "custom_passphrase_prefilter_hex"
         private const val KEY_LAST_DEDUP_ACTION = "last_dedup_action"
         private const val KEY_LAST_DEDUP_MS = "last_dedup_ms"
         private const val KEY_ISSUED_SHEET_JSON = "issued_sheet_json"

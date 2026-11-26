@@ -1,227 +1,383 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../design_system/tokens/dms_colors.dart';
+import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
 import '../../../shared/models/dms_models.dart';
 import '../../../shared/providers/dms_providers.dart';
+import '../../authentication/data/future_auth_repository.dart';
 
 class ProtectionDashboardScreen extends ConsumerWidget {
   const ProtectionDashboardScreen({super.key});
 
+  void _toast(BuildContext context, String msg, {bool isError = false}) {
+    if (isError) {
+      HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.mediumImpact();
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: isError ? DmsColors.alertRed : const Color(0xFF0F2948),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  Future<void> _promptPaymentForLiveMode(BuildContext context) async {
+    HapticFeedback.heavyImpact();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Live Mode Requires Payment'),
+        content: const Text(
+          'Safe Demo Mode stays active before payment so you can safely test alarms and the Alert Screen.\n\nComplete your one-time M-Pesa payment or request a free trial to unlock Live Mode and SMS/WhatsApp/Email triggers.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Stay in Demo'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              Navigator.pop(ctx);
+              context.push('/auth/account');
+            },
+            icon: const Icon(Icons.payments_rounded, size: 18),
+            label: const Text('Go to Payment'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(dmsControllerProvider);
+    final acc = ref.watch(mulikaAccountStateProvider);
     final status = state.status;
-    final bridge = ref.read(nativeBridgeProvider);
+    final ctrl = ref.read(dmsControllerProvider.notifier);
 
-    final smsReady = status.smsCredentialsConfigured &&
-        state.permissions.any((p) => p.id == 'receive_sms' && p.granted);
+    final isSubscribed = acc.isSubscribed;
+    final inLostMode = status.protectionMode == ProtectionMode.lostMode;
+    final demoActive = !isSubscribed || status.demoModeEnabled;
+    final grantedPerms = state.permissions.where((p) => p.granted).length;
+    final totalPerms = state.permissions.length;
+
+    final keyReady = status.customKeyConfigured || status.smsCredentialsConfigured;
+    final pinReady = status.emergencyPinConfigured;
+    final permsReady = totalPerms > 0 && grantedPerms >= 3;
+    final contactReady = state.alarmConfig.primaryRecoveryPhone.trim().isNotEmpty;
+    final readyCount =
+        [keyReady, pinReady, permsReady, contactReady].where((x) => x).length;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Protection')),
+      backgroundColor: Colors.transparent,
+      appBar: AppBar(
+        title: const Text('Protection Center'),
+        actions: [
+          IconButton(
+            tooltip: 'Guided Setup',
+            icon: const Icon(Icons.auto_fix_high_rounded),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              context.push('/setup');
+            },
+          ),
+        ],
+      ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(DmsSpacing.md),
           children: [
-            DmsSectionCard(
-              title: 'Operating Safety Mode',
-              trailing: DmsStatusChip(
-                label: status.demoModeEnabled ? 'SAFE DEMO MODE' : 'LIVE PROTECTION',
-                color: status.demoModeEnabled
-                    ? DmsColors.warningAmber
-                    : DmsColors.protectedGreen,
-              ),
+            // 1. Hero Protection Mode Card
+            DmsGlassPanel(
+              borderColor: (inLostMode
+                      ? DmsColors.alertRed
+                      : (demoActive ? DmsColors.warningAmber : DmsColors.neonEmerald))
+                  .withValues(alpha: 0.65),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Safe Demo Mode (Do Not Lock Phone)'),
-                    subtitle: Text(
-                      status.demoModeEnabled
-                          ? 'Active: Device locking and lock-screen overlay are simulated safely so you can test every screen without locking your phone.'
-                          : 'Off: Live Protection Mode is armed. Authenticated SMS commands will trigger real Android locking and Lost Mode.',
-                    ),
-                    value: status.demoModeEnabled,
-                    onChanged: (val) async {
-                      if (!val) {
-                        final confirm = await showDialog<bool>(
-                          context: context,
-                          builder: (ctx) => AlertDialog(
-                            title: const Text('Switch to Live Protection Mode?'),
-                            content: const Text(
-                              'Turning off Safe Demo Mode enables real Android device locking and Lost Mode foreground protection. Make sure your Local Emergency Recovery PIN is set first.',
-                            ),
-                            actions: [
-                              TextButton(
-                                onPressed: () => Navigator.pop(ctx, false),
-                                child: const Text('Keep Demo Mode'),
-                              ),
-                              FilledButton(
-                                onPressed: () => Navigator.pop(ctx, true),
-                                child: const Text('Enable Live Mode'),
-                              ),
-                            ],
-                          ),
-                        );
-                        if (confirm != true) return;
-                      }
-                      await ref.read(dmsControllerProvider.notifier).setDemoMode(val);
-                    },
-                  ),
-                  const SizedBox(height: 6),
-                  OutlinedButton.icon(
-                    onPressed: () => context.push('/lost-mode-preview'),
-                    icon: const Icon(Icons.visibility_outlined),
-                    label: const Text('Preview Lost Mode Screen (Safe)'),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: DmsSpacing.md),
-
-            DmsSectionCard(
-              title: 'SMS Protection Readiness',
-              trailing: DmsStatusChip(
-                label: smsReady ? 'READY FOR SMS' : 'SETUP REQUIRED',
-                color: smsReady ? DmsColors.protectedGreen : DmsColors.warningAmber,
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    smsReady
-                        ? 'This device is armed to authenticate and process offline DMS1 ACTIVATE and DEACTIVATE SMS commands.'
-                        : 'Configure cryptographic SMS credentials, your local emergency recovery PIN, and SMS reception permission to arm protection.',
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
+                  Row(
                     children: [
-                      FilledButton.icon(
-                        onPressed: () => context.push('/setup'),
-                        icon: const Icon(Icons.playlist_add_check),
-                        label: const Text('Minimal Protection Setup'),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: (inLostMode
+                                  ? DmsColors.alertRed
+                                  : (demoActive
+                                      ? DmsColors.warningAmber
+                                      : DmsColors.neonEmerald))
+                              .withValues(alpha: 0.2),
+                        ),
+                        child: Icon(
+                          inLostMode
+                              ? Icons.warning_amber_rounded
+                              : (demoActive
+                                  ? Icons.science_rounded
+                                  : Icons.verified_user_rounded),
+                          color: inLostMode
+                              ? DmsColors.alertRed
+                              : (demoActive
+                                  ? DmsColors.warningAmber
+                                  : DmsColors.neonEmerald),
+                          size: 26,
+                        ),
                       ),
-                      OutlinedButton.icon(
-                        onPressed: () => context.push('/sms'),
-                        icon: const Icon(Icons.key),
-                        label: const Text('Emergency SMS Commands'),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              inLostMode
+                                  ? 'Alert Mode Active'
+                                  : (demoActive
+                                      ? 'Safe Demo Mode Active'
+                                      : 'Live Protection Mode'),
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              inLostMode
+                                  ? 'Loud alarm & recovery screen active.'
+                                  : (demoActive
+                                      ? 'Safe testing enabled — phone lock is simulated until you switch to Live Mode.'
+                                      : 'Real screen lock, loud alarm, and Direct Boot restart recovery armed.'),
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: DmsColors.slateGrey,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ],
                   ),
+                  const SizedBox(height: 12),
+                  const Divider(height: 1),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Safe Demo Mode (Test Without Locking Phone)',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+                    ),
+                    subtitle: Text(
+                      !isSubscribed
+                          ? 'Active automatically until you pay or start a trial'
+                          : (status.demoModeEnabled
+                              ? 'ON — tap to switch to Live Mode'
+                              : 'OFF — Live phone lock enabled'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    value: demoActive,
+                    activeColor: DmsColors.warningAmber,
+                    onChanged: (val) async {
+                      if (!isSubscribed && !val) {
+                        await _promptPaymentForLiveMode(context);
+                        return;
+                      }
+                      await ctrl.setDemoMode(val);
+                      if (context.mounted) {
+                        _toast(
+                          context,
+                          val
+                              ? 'Switched to Safe Demo Mode — testing will not lock your phone.'
+                              : 'Switched to Live Protection Mode!',
+                        );
+                      }
+                    },
+                  ),
+                  if (inLostMode) ...[
+                    const SizedBox(height: 8),
+                    DmsGlowButton(
+                      label: 'Open Owner Recovery & Stop Alert',
+                      icon: Icons.lock_open_rounded,
+                      colors: const [Color(0xFFDC2626), Color(0xFFEF4444)],
+                      onPressed: () {
+                        HapticFeedback.mediumImpact();
+                        context.push('/recovery');
+                      },
+                    ),
+                  ],
                 ],
               ),
             ),
             const SizedBox(height: DmsSpacing.md),
 
+            // 2. Simple Setup Checklist
             DmsSectionCard(
-              title: 'Protection Modules',
+              title: 'Protection Readiness ($readyCount / 4 Ready)',
+              accentColor: readyCount == 4 ? DmsColors.neonEmerald : DmsColors.neonCyan,
               child: Column(
                 children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.sms_outlined),
-                    title: const Text('SMS Activation & Deactivation'),
-                    subtitle: Text(
-                      status.smsCredentialsConfigured
-                          ? '${state.smsCommands.where((c) => !c.used).length} unused one-time emergency commands ready'
-                          : 'Not configured — generate device-specific HMAC key',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
+                  _ChecklistRow(
+                    icon: Icons.key_rounded,
+                    title: '1. Secret Alert Word / Sentence',
+                    subtitle: keyReady
+                        ? 'Configured (hashed in Android Keystore)'
+                        : 'Tap to set your unique word, sentence, or numbers',
+                    ready: keyReady,
                     onTap: () => context.push('/sms'),
                   ),
                   const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.lock_reset),
-                    title: const Text('Local Emergency Recovery'),
-                    subtitle: Text(
-                      status.emergencyPinConfigured
-                          ? 'Owner Recovery PIN & offline backup codes active'
-                          : 'Required safeguard against SIM loss or accidental activation',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
+                  _ChecklistRow(
+                    icon: Icons.pin_outlined,
+                    title: '2. Local Recovery PIN & Backup Codes',
+                    subtitle: pinReady
+                        ? 'Configured for offline & restart unlock'
+                        : 'Set a backup PIN to unlock after restart',
+                    ready: pinReady,
                     onTap: () => context.push('/recovery'),
                   ),
                   const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.admin_panel_settings_outlined),
-                    title: const Text('Android Device Administration'),
-                    subtitle: Text(
-                      status.deviceAdminEnabled
-                          ? 'Enabled — supported OS screen locking active'
-                          : 'Tap to authorize Android DevicePolicyManager screen lock',
-                    ),
-                    trailing: status.deviceAdminEnabled
-                        ? const Icon(Icons.check_circle, color: DmsColors.protectedGreen)
-                        : const Icon(Icons.chevron_right),
-                    onTap: () async {
-                      await bridge.requestDeviceAdmin();
-                      await ref.read(dmsControllerProvider.notifier).refreshAll();
-                    },
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.verified_user_outlined),
-                    title: const Text('Managed-Device & OEM Capability Report'),
-                    subtitle: Text(
-                      status.deviceOwnerEnabled
-                          ? 'Android Enterprise Device Owner Active'
-                          : 'Standard Android mode — view supported & restricted features',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/capabilities'),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.security_update_good_outlined),
-                    title: const Text('Permission Management'),
-                    subtitle: Text(
-                      '${state.permissions.where((p) => p.granted).length} of ${state.permissions.length} permissions granted',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
+                  _ChecklistRow(
+                    icon: Icons.security_rounded,
+                    title: '3. Android Security Permissions',
+                    subtitle: '$grantedPerms of $totalPerms permissions granted',
+                    ready: permsReady,
                     onTap: () => context.push('/permissions'),
                   ),
                   const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.science_outlined),
-                    title: const Text('Controlled Protection Testing'),
-                    subtitle: const Text('Test alarm, voice, GPS, locking, and SMS workflow safely'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/diagnostics'),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: const Icon(Icons.list_alt),
-                    title: const Text('Security Activity History'),
-                    subtitle: Text('${state.events.length} recorded local audit event(s)'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => context.push('/activity'),
+                  _ChecklistRow(
+                    icon: Icons.phone_in_talk_outlined,
+                    title: '4. Return Contact & Loud Alarm',
+                    subtitle: contactReady
+                        ? 'Contact: ${state.alarmConfig.primaryRecoveryPhone}'
+                        : 'Add a return number shown on the Alert Screen',
+                    ready: contactReady,
+                    onTap: () => context.go('/alarm'),
                   ),
                 ],
               ),
             ),
+            const SizedBox(height: DmsSpacing.md),
 
-            if (status.protectionMode == ProtectionMode.lostMode) ...[
-              const SizedBox(height: DmsSpacing.md),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(backgroundColor: DmsColors.alertRed),
-                onPressed: () => context.push('/recovery'),
-                icon: const Icon(Icons.lock_open),
-                label: const Text('Deactivate Lost Mode via Local Owner Recovery'),
+            // 3. Safe Demo & Testing Tools (Always Usable Pre-Payment!)
+            DmsSectionCard(
+              title: 'Test Safely (Demo Mode)',
+              accentColor: DmsColors.neonCyan,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Text(
+                    'Preview how DMS Mulika Mwizi alerts people nearby and verifies your credentials without locking yourself out.',
+                    style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            context.push('/lost-mode-preview');
+                          },
+                          icon: const Icon(Icons.visibility_rounded, size: 18),
+                          label: const Text('Alert Preview'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            context.push('/diagnostics');
+                          },
+                          icon: const Icon(Icons.science_outlined, size: 18),
+                          label: const Text('Safe Tests'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/setup');
+                    },
+                    icon: const Icon(Icons.checklist_rounded, size: 18),
+                    label: const Text('Run 4-Step Guided Setup Wizard'),
+                  ),
+                ],
               ),
-            ],
+            ),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _ChecklistRow extends StatelessWidget {
+  const _ChecklistRow({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.ready,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final bool ready;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: Container(
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          color: (ready ? DmsColors.neonEmerald : DmsColors.warningAmber)
+              .withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Icon(
+          icon,
+          size: 20,
+          color: ready ? DmsColors.neonEmerald : DmsColors.warningAmber,
+        ),
+      ),
+      title: Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+      ),
+      subtitle: Text(
+        subtitle,
+        style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          DmsStatusChip(
+            label: ready ? 'Ready' : 'Setup',
+            color: ready ? DmsColors.neonEmerald : DmsColors.warningAmber,
+          ),
+          const SizedBox(width: 4),
+          const Icon(Icons.chevron_right_rounded, size: 18),
+        ],
+      ),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        onTap();
+      },
     );
   }
 }

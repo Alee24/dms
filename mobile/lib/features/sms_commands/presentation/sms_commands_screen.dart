@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
-import 'package:permission_handler/permission_handler.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
@@ -18,354 +16,328 @@ class SmsCommandsScreen extends ConsumerStatefulWidget {
 
 class _SmsCommandsScreenState extends ConsumerState<SmsCommandsScreen> {
   final _customKeyCtrl = TextEditingController();
-  final _testMessageCtrl = TextEditingController();
-  bool _obscureKey = true;
+  final _testCtrl = TextEditingController();
+  bool _busy = false;
   bool _savingKey = false;
-  bool _generating = false;
-  String? _justSavedKey;
-  String? _testResultText;
-  bool? _testAccepted;
+  bool _obscureKey = false;
+  String? _lastSavedPhrase;
+  String? _verifyResult;
+  bool? _verifyOk;
 
   @override
   void dispose() {
     _customKeyCtrl.dispose();
-    _testMessageCtrl.dispose();
+    _testCtrl.dispose();
     super.dispose();
+  }
+
+  void _toast(String msg, {bool isError = false}) {
+    if (isError) {
+      HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.mediumImpact();
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: isError ? DmsColors.alertRed : const Color(0xFF0F2948),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   Future<void> _saveCustomKey() async {
     final key = _customKeyCtrl.text.trim();
     if (key.length < 4) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Please enter your own secret key of at least 4 characters.'),
-        ),
+      _toast(
+        'Enter a unique word, sentence, or number sequence (at least 4 characters).',
+        isError: true,
       );
       return;
     }
     setState(() => _savingKey = true);
     try {
       await ref.read(dmsControllerProvider.notifier).saveCustomCommandKey(key);
-      setState(() {
-        _justSavedKey = key;
-        _customKeyCtrl.clear();
-        _testMessageCtrl.text = 'DMS activate $key';
-      });
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Your secret command key is now saved securely in Android Keystore.'),
-          ),
+        setState(() {
+          _lastSavedPhrase = key;
+          _testCtrl.text = key;
+          _customKeyCtrl.clear();
+        });
+        _toast(
+          'Secret Alert Key saved! Now copy or share it with someone trusted for safekeeping.',
         );
       }
     } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Error: $e')));
-      }
+      if (mounted) _toast('Could not save key: $e', isError: true);
     } finally {
       if (mounted) setState(() => _savingKey = false);
     }
   }
 
-  Future<void> _verifyCommandOnly() async {
-    final raw = _testMessageCtrl.text.trim();
-    if (raw.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Type your command text first to verify it.')),
-      );
-      return;
-    }
-    // Extract candidate secret without locking the phone when user is just testing syntax
-    final verified = await ref
-        .read(nativeBridgeProvider)
-        .verifySetupCredentialOnly(
-          raw
-              .replaceFirst(RegExp(r'^(?:dms|mulika)\s+(?:activate|deactivate)\s+', caseSensitive: false), '')
-              .trim(),
-        );
-    setState(() {
-      _testAccepted = verified;
-      _testResultText = verified
-          ? 'VERIFIED: Your command matches the encrypted key stored on this device.'
-          : 'REJECTED: Does not match your saved secret key.';
-    });
-  }
-
-  Future<void> _regenerate() async {
-    setState(() => _generating = true);
+  Future<void> _generateSheet() async {
+    setState(() => _busy = true);
     try {
       await ref.read(dmsControllerProvider.notifier).generateSmsSheet();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Generated fresh one-time cryptographic SMS commands.'),
-          ),
-        );
+        _toast('Generated fresh single-use emergency backup codes.');
       }
     } finally {
-      if (mounted) setState(() => _generating = false);
+      if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _verifyCommand() async {
+    final text = _testCtrl.text.trim();
+    if (text.isEmpty) {
+      _toast('Type your secret alert word/phrase to test verification.', isError: true);
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    final accepted =
+        await ref.read(nativeBridgeProvider).verifySetupCredentialOnly(text);
+    final isStop = text.toLowerCase().startsWith('stop ') ||
+        text.toLowerCase().startsWith('off ') ||
+        text.toLowerCase().startsWith('deactivate ') ||
+        text.toLowerCase().startsWith('dms deactivate');
+    final action = isStop ? 'DEACTIVATE' : 'ACTIVATE';
+    setState(() {
+      _verifyOk = accepted;
+      _verifyResult = accepted
+          ? 'VERIFIED ($action): Matches your saved secret alert key in Android Keystore!'
+          : 'NOT MATCHED: Does not match your saved secret alert key.';
+    });
+    _toast(
+      accepted ? 'Verified! Your alert key triggers $action.' : 'Did not match saved alert key.',
+      isError: !accepted,
+    );
+  }
+
+  String _buildSafekeepingText(String deviceId) {
+    final phrase = _lastSavedPhrase ?? '<YOUR_SECRET_ALERT_KEY>';
+    return 'DMS MULIKA MWIZI — SAFEKEEPING ALERT KEY\n'
+        'Device ID: $deviceId\n\n'
+        '• To TRIGGER LOUD ALARM (send via SMS, WhatsApp, or Email):\n'
+        '  $phrase\n\n'
+        '• To STOP ALARM REMOTELY (optional):\n'
+        '  STOP $phrase\n\n'
+        'Keep this secret! Only send it if the phone is genuinely missing.';
   }
 
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(dmsControllerProvider);
     final status = state.status;
-    final bridge = ref.read(nativeBridgeProvider);
-    final smsPermGranted =
-        state.permissions.any((p) => p.id == 'receive_sms' && p.granted);
-    final notifEnabled = status.notificationListenerEnabled;
-
-    final livePreviewKey = _customKeyCtrl.text.trim().isNotEmpty
-        ? _customKeyCtrl.text.trim()
-        : (_justSavedKey ?? '<YOUR_SAVED_KEY>');
+    final commands = state.smsCommands;
 
     return DmsGlassScaffold(
-      appBar: AppBar(title: const Text('SMS & Notification Engine')),
+      appBar: AppBar(title: const Text('Secret Alert Key & Backup Codes')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(DmsSpacing.md),
           children: [
-            // 1. Real Custom Secret Key Configuration (Zero Hardcoded Dummy Text)
+            // Critical Peace-Disturbance Warning
+            DmsGlassPanel(
+              borderColor: DmsColors.warningAmber.withValues(alpha: 0.7),
+              child: const Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.warning_amber_rounded,
+                      color: DmsColors.warningAmber, size: 24),
+                  SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Choose a Unique & Clever Alert Word',
+                          style: TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFFFDE68A),
+                            fontSize: 13.5,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'You do NOT need to type "DMS activate". ANY unique word, sentence, or series of numbers you save here will directly trigger the alarm.\n\n'
+                          'Pick something clever that nobody would ever send you by accident — once triggered, the phone blasts a very loud siren at max volume and can disturb the peace!',
+                          style: TextStyle(fontSize: 12.5, height: 1.4),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: DmsSpacing.md),
+
+            // 1. Set Your Secret Alert Word / Sentence / Numbers
             DmsSectionCard(
-              title: 'Your Secret Command Key',
+              title: '1. Your Secret Alert Word, Sentence, or Numbers',
+              accentColor: DmsColors.neonCyan,
               trailing: DmsStatusChip(
-                label: status.customKeyConfigured ? 'SAVED ON PHONE' : 'NOT SET',
+                label: status.customKeyConfigured ? 'Configured' : 'Not Set',
                 color: status.customKeyConfigured
                     ? DmsColors.neonEmerald
                     : DmsColors.warningAmber,
               ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    status.customKeyConfigured
-                        ? 'Your custom secret key is saved encrypted in Android Keystore on this phone. Enter a new key below only if you want to replace it.'
-                        : 'Create your own memorable secret key (a word, date, or phrase you will never forget). Stored PBKDF2-SHA256 hashed in Android Keystore — never plaintext.',
+                  const Text(
+                    'Examples: "simba blue 9042", "kiboko7781", or "where is my umbrella 44". Stored strictly as a one-way PBKDF2 hash in Android Keystore — never plaintext.',
+                    style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _customKeyCtrl,
                     obscureText: _obscureKey,
-                    onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
-                      labelText: status.customKeyConfigured
-                          ? 'Enter New Key to Replace Existing'
-                          : 'Enter Your Secret Key (min 4 characters)',
-                      border: const OutlineInputBorder(),
+                      labelText: 'Enter Unique Word, Sentence, or Numbers',
+                      hintText: 'e.g. kiboko blue 9042',
+                      prefixIcon: const Icon(Icons.key_rounded),
                       suffixIcon: IconButton(
-                        tooltip: _obscureKey ? 'Show key' : 'Hide key',
-                        icon: Icon(_obscureKey ? Icons.visibility : Icons.visibility_off),
+                        tooltip: _obscureKey ? 'Show' : 'Hide',
+                        icon: Icon(
+                          _obscureKey ? Icons.visibility_outlined : Icons.visibility_off_outlined,
+                        ),
                         onPressed: () => setState(() => _obscureKey = !_obscureKey),
                       ),
                     ),
                   ),
                   const SizedBox(height: 12),
+                  DmsGlowButton(
+                    label: _savingKey ? 'Securing Alert Key...' : 'Save Secret Alert Key',
+                    icon: Icons.lock_outline_rounded,
+                    onPressed: _savingKey ? null : _saveCustomKey,
+                  ),
+                  const SizedBox(height: 14),
                   Container(
-                    width: double.infinity,
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
-                      color: DmsColors.obsidianBg.withValues(alpha: 0.65),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: DmsColors.darkBorder),
+                      color: DmsColors.securityBlue.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: DmsColors.neonCyan.withValues(alpha: 0.35),
+                      ),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         const Text(
-                          'Exact SMS / WhatsApp / Email command format:',
-                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          'How to trigger or stop remotely:',
+                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5),
                         ),
                         const SizedBox(height: 6),
                         Text(
-                          'Activate:    DMS activate $livePreviewKey',
+                          'Trigger Alarm:  ${_lastSavedPhrase ?? '<your secret word / sentence / numbers>'}',
                           style: const TextStyle(
                             fontFamily: 'monospace',
                             fontWeight: FontWeight.w700,
-                            fontSize: 13,
+                            fontSize: 12.5,
                             color: DmsColors.alertRed,
                           ),
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Deactivate: DMS deactivate $livePreviewKey',
+                          'Stop Remotely:  STOP ${_lastSavedPhrase ?? '<your secret>'}',
                           style: const TextStyle(
                             fontFamily: 'monospace',
                             fontWeight: FontWeight.w700,
-                            fontSize: 13,
+                            fontSize: 12.5,
                             color: DmsColors.neonEmerald,
                           ),
                         ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'You can also stop the alarm locally by unlocking with your fingerprint/biometrics, screen lock, or entering your secret key in the app.',
+                          style: TextStyle(fontSize: 11.5, color: DmsColors.slateGrey),
+                        ),
                       ],
                     ),
                   ),
-                  if (_justSavedKey != null) ...[
-                    const SizedBox(height: 10),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
+                  if (_lastSavedPhrase != null) ...[
+                    const SizedBox(height: 12),
+                    Row(
                       children: [
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            Clipboard.setData(
-                              ClipboardData(
-                                text:
-                                    'Activate: DMS activate $_justSavedKey\nDeactivate: DMS deactivate $_justSavedKey',
-                              ),
-                            );
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Commands copied to clipboard.')),
-                            );
-                          },
-                          icon: const Icon(Icons.copy, size: 16),
-                          label: const Text('Copy Commands'),
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Clipboard.setData(
+                                ClipboardData(
+                                  text: _buildSafekeepingText(status.appDeviceId),
+                                ),
+                              );
+                              _toast('Alert key copied — store it safely off this phone!');
+                            },
+                            icon: const Icon(Icons.copy_rounded, size: 17),
+                            label: const Text('Copy for Safekeeping'),
+                          ),
                         ),
-                        OutlinedButton.icon(
-                          onPressed: () {
-                            Share.share(
-                              'Mulika Mwizi Recovery Commands (Store Safely Off-Device)\n'
-                              'Activate: DMS activate $_justSavedKey\n'
-                              'Deactivate: DMS deactivate $_justSavedKey',
-                            );
-                          },
-                          icon: const Icon(Icons.send_outlined, size: 16),
-                          label: const Text('Send to Safe Place'),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () async {
+                              HapticFeedback.mediumImpact();
+                              await Share.share(
+                                _buildSafekeepingText(status.appDeviceId),
+                              );
+                            },
+                            icon: const Icon(Icons.share_rounded, size: 17),
+                            label: const Text('Share Externally'),
+                          ),
                         ),
                       ],
                     ),
                   ],
-                  const SizedBox(height: 14),
-                  DmsGlowButton(
-                    label: _savingKey ? 'Saving...' : 'Save Secret Key to Phone',
-                    icon: Icons.save_outlined,
-                    onPressed: _savingKey ? null : _saveCustomKey,
-                  ),
-                  if (status.customKeyConfigured) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      width: double.infinity,
-                      child: OutlinedButton.icon(
-                        onPressed: () async {
-                          await ref.read(dmsControllerProvider.notifier).clearCustomCommandKey();
-                          setState(() => _justSavedKey = null);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Custom secret key removed.')),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.delete_outline, color: DmsColors.alertRed),
-                        label: const Text('Remove Custom Key'),
-                      ),
-                    ),
-                  ],
                 ],
               ),
             ),
             const SizedBox(height: DmsSpacing.md),
 
-            // 2. Trigger Channels
+            // 2. Non-destructive Test Verification
             DmsSectionCard(
-              title: 'Trigger Channels (SMS + Notifications)',
+              title: '2. Test Your Alert Word (Safe Dry-Run)',
+              accentColor: DmsColors.neonEmerald,
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      smsPermGranted ? Icons.check_circle : Icons.sms_outlined,
-                      color: smsPermGranted ? DmsColors.neonEmerald : DmsColors.warningAmber,
-                    ),
-                    title: const Text('Primary: Direct Offline SMS'),
-                    subtitle: Text(
-                      smsPermGranted
-                          ? 'Permission granted (${status.smsCapable ? 'Cellular SMS ready' : 'No SIM / Airplane mode'})'
-                          : 'Tap to grant RECEIVE_SMS permission',
-                    ),
-                    trailing: smsPermGranted
-                        ? const DmsStatusChip(label: 'ACTIVE', color: DmsColors.neonEmerald)
-                        : OutlinedButton(
-                            onPressed: () async {
-                              await Permission.sms.request();
-                              await ref.read(dmsControllerProvider.notifier).refreshAll();
-                            },
-                            child: const Text('Enable'),
-                          ),
-                  ),
-                  const Divider(height: 1),
-                  ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      notifEnabled ? Icons.check_circle : Icons.notifications_active_outlined,
-                      color: notifEnabled ? DmsColors.neonEmerald : DmsColors.warningAmber,
-                    ),
-                    title: const Text('WhatsApp, Email & All Notifications'),
-                    subtitle: const Text(
-                      'Detects your saved command in WhatsApp, Gmail, SMS, or messaging notifications. Unrelated notifications are ignored immediately.',
-                    ),
-                    trailing: notifEnabled
-                        ? const DmsStatusChip(label: 'ACTIVE', color: DmsColors.neonEmerald)
-                        : FilledButton(
-                            onPressed: () async {
-                              await bridge.openNotificationListenerSettings();
-                              await ref.read(dmsControllerProvider.notifier).refreshAll();
-                            },
-                            child: const Text('Enable'),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: DmsSpacing.md),
-
-            // 3. Key Verification Tester (Non-Destructive)
-            DmsSectionCard(
-              title: 'Verify Saved Command Key',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text(
-                    'Type your activation or deactivation command below to confirm it matches your encrypted key stored on this phone (verifies safely without locking).',
-                    style: TextStyle(fontSize: 12, color: DmsColors.slateGrey),
+                    'Type your secret alert word (or "STOP <your secret>") below to verify it matches without setting off the loud alarm.',
+                    style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
                   ),
                   const SizedBox(height: 10),
                   TextField(
-                    controller: _testMessageCtrl,
+                    controller: _testCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Type your command to verify',
-                      hintText: 'DMS activate <your key>',
-                      border: OutlineInputBorder(),
+                      labelText: 'Test Secret Alert Word or Phrase',
+                      hintText: 'Type your saved secret here',
                     ),
                   ),
                   const SizedBox(height: 10),
-                  FilledButton.icon(
-                    onPressed: _verifyCommandOnly,
-                    icon: const Icon(Icons.verified_outlined),
-                    label: const Text('Verify Key Match'),
+                  OutlinedButton.icon(
+                    onPressed: _verifyCommand,
+                    icon: const Icon(Icons.verified_user_outlined),
+                    label: const Text('Verify Without Sounding Alarm'),
                   ),
-                  if (_testResultText != null) ...[
+                  if (_verifyResult != null) ...[
                     const SizedBox(height: 10),
                     Container(
-                      width: double.infinity,
                       padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
-                        color: (_testAccepted == true
+                        color: (_verifyOk == true
                                 ? DmsColors.neonEmerald
                                 : DmsColors.alertRed)
                             .withValues(alpha: 0.14),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: _testAccepted == true
-                              ? DmsColors.neonEmerald
-                              : DmsColors.alertRed,
-                        ),
+                        borderRadius: BorderRadius.circular(10),
                       ),
                       child: Text(
-                        _testResultText!,
+                        _verifyResult!,
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: _testAccepted == true
+                          fontWeight: FontWeight.w700,
+                          color: _verifyOk == true
                               ? DmsColors.neonEmerald
                               : DmsColors.alertRed,
                         ),
@@ -377,121 +349,86 @@ class _SmsCommandsScreenState extends ConsumerState<SmsCommandsScreen> {
             ),
             const SizedBox(height: DmsSpacing.md),
 
-            // 4. Advanced One-Time Cryptographic Sheet (DMS1)
-            DmsSectionCard(
-              title: 'One-Time Cryptographic SMS Sheet (DMS1)',
-              trailing: OutlinedButton.icon(
-                onPressed: _generating ? null : _regenerate,
-                icon: const Icon(Icons.autorenew, size: 18),
-                label: Text(state.smsCommands.isEmpty ? 'Generate' : 'Rotate'),
-              ),
-              child: state.smsCommands.isEmpty
-                  ? const Text(
-                      'Generate single-use HMAC-SHA256 signed SMS commands to store offline as backup.',
-                      style: TextStyle(fontSize: 12, color: DmsColors.slateGrey),
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            OutlinedButton.icon(
-                              onPressed: () {
-                                final text = state.smsCommands
-                                    .where((c) => !c.used)
-                                    .map((c) => '[${c.action}] ${c.commandText}')
-                                    .join('\n');
-                                Clipboard.setData(ClipboardData(text: text));
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Copied all unused emergency SMS commands.')),
-                                );
-                              },
-                              icon: const Icon(Icons.copy_all, size: 18),
-                              label: const Text('Copy All'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: () {
-                                final text = state.smsCommands
-                                    .where((c) => !c.used)
-                                    .map((c) => '[${c.action}] ${c.commandText}')
-                                    .join('\n');
-                                Share.share(
-                                  'Mulika Mwizi One-Time Emergency SMS Commands\nDevice: ${status.nickname ?? status.appDeviceId}\n\n$text',
-                                );
-                              },
-                              icon: const Icon(Icons.share_outlined, size: 18),
-                              label: const Text('Send to Safe Place'),
-                            ),
-                          ],
+            // 3. Optional Single-Use Cryptographic Backup Sheet (Collapsible)
+            DmsGlassPanel(
+              padding: EdgeInsets.zero,
+              child: ExpansionTile(
+                shape: const Border(),
+                collapsedShape: const Border(),
+                leading: const Icon(Icons.vpn_key_outlined, color: DmsColors.neonCyan),
+                title: const Text(
+                  'Advanced: Single-Use Emergency SMS Sheet',
+                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                ),
+                subtitle: Text(
+                  commands.isEmpty
+                      ? 'Optional signed one-time backup codes'
+                      : '${commands.where((c) => !c.used).length} unused backup commands ready',
+                  style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
+                ),
+                childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _busy ? null : _generateSheet,
+                          icon: const Icon(Icons.refresh_rounded, size: 18),
+                          label: Text(
+                            _busy ? 'Generating...' : 'Generate New Backup Sheet',
+                          ),
                         ),
-                        const SizedBox(height: 10),
-                        ...state.smsCommands.map((cmd) {
-                          final exp = DateFormat.yMMMd().format(
-                            DateTime.fromMillisecondsSinceEpoch(cmd.expiresAtEpochSec * 1000),
-                          );
-                          final isAct = cmd.action == 'ACTIVATE';
-                          return Container(
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(
-                                color: cmd.used
-                                    ? DmsColors.slateGrey.withValues(alpha: 0.4)
-                                    : (isAct ? DmsColors.alertRed : DmsColors.neonEmerald)
-                                        .withValues(alpha: 0.5),
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                  children: [
-                                    DmsStatusChip(
-                                      label: cmd.used ? '${cmd.action} (USED)' : cmd.action,
-                                      color: cmd.used
-                                          ? DmsColors.slateGrey
-                                          : (isAct ? DmsColors.alertRed : DmsColors.neonEmerald),
-                                    ),
-                                    Text(
-                                      'Expires $exp',
-                                      style: const TextStyle(fontSize: 11, color: DmsColors.slateGrey),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 6),
-                                SelectableText(
-                                  cmd.commandText,
-                                  style: const TextStyle(
-                                    fontFamily: 'monospace',
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: TextButton.icon(
-                                    onPressed: cmd.used
-                                        ? null
-                                        : () {
-                                            Clipboard.setData(ClipboardData(text: cmd.commandText));
-                                            ScaffoldMessenger.of(context).showSnackBar(
-                                              SnackBar(content: Text('Copied ${cmd.action} command.')),
-                                            );
-                                          },
-                                    icon: const Icon(Icons.copy, size: 16),
-                                    label: const Text('Copy'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }),
+                      ),
+                      if (commands.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        IconButton(
+                          tooltip: 'Share sheet',
+                          icon: const Icon(Icons.share_rounded, color: DmsColors.neonCyan),
+                          onPressed: () {
+                            HapticFeedback.mediumImpact();
+                            final text = commands
+                                .map((c) => '${c.action}: ${c.commandText}')
+                                .join('\n');
+                            Share.share(
+                              'DMS Mulika Mwizi Backup Sheet (Device ${status.appDeviceId}):\n\n$text',
+                            );
+                          },
+                        ),
                       ],
+                    ],
+                  ),
+                  if (commands.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    ...commands.map(
+                      (c) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(
+                          c.action == 'ACTIVATE'
+                              ? Icons.notifications_active_outlined
+                              : Icons.lock_open_outlined,
+                          size: 18,
+                          color: c.action == 'ACTIVATE'
+                              ? DmsColors.alertRed
+                              : DmsColors.neonEmerald,
+                        ),
+                        title: SelectableText(
+                          c.commandText,
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11.5),
+                        ),
+                        subtitle: Text(c.used ? 'Used' : 'Unused • ${c.action}'),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.copy_rounded, size: 16),
+                          onPressed: () {
+                            Clipboard.setData(ClipboardData(text: c.commandText));
+                            _toast('Copied ${c.action} backup command.');
+                          },
+                        ),
+                      ),
                     ),
+                  ],
+                ],
+              ),
             ),
           ],
         ),

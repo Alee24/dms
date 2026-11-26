@@ -13,6 +13,7 @@ import '../features/device_admin/presentation/capabilities_screen.dart';
 import '../features/diagnostics/presentation/diagnostics_screen.dart';
 import '../features/location/presentation/locate_dashboard_screen.dart';
 import '../features/lost_mode/presentation/lost_mode_preview_screen.dart';
+import '../features/onboarding/presentation/pre_login_onboarding_screen.dart';
 import '../features/permissions/presentation/permissions_screen.dart';
 import '../features/protection/presentation/minimal_setup_screen.dart';
 import '../features/protection/presentation/protection_dashboard_screen.dart';
@@ -34,6 +35,11 @@ GoRouter createDmsRouter() {
         path: '/splash',
         parentNavigatorKey: _rootNavKey,
         builder: (_, __) => const LaunchSplashScreen(),
+      ),
+      GoRoute(
+        path: '/onboarding',
+        parentNavigatorKey: _rootNavKey,
+        builder: (_, __) => const PreLoginOnboardingScreen(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) {

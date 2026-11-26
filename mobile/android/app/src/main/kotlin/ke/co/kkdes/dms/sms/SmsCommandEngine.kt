@@ -33,7 +33,7 @@ class SmsCommandEngine(context: Context) {
     private val lostModeController = LostModeController(appContext)
 
     fun isDmsCommandCandidate(body: String): Boolean {
-        return CANDIDATE_REGEX.containsMatchIn(body)
+        return CANDIDATE_REGEX.containsMatchIn(body) || authManager.matchesFreeformCandidate(body)
     }
 
     fun processIncomingSms(body: String, source: String = "SMS"): SmsExecutionOutcome {
@@ -44,12 +44,21 @@ class SmsCommandEngine(context: Context) {
                 accepted = false,
                 action = null,
                 reasonCode = "IGNORED_NON_DMS",
-                message = "Not a DMS command."
+                message = "Not a DMS Mulika Mwizi command."
             )
         }
 
         return when (val verification = authManager.verifyAndConsumeSmsCommand(body)) {
             is VerificationResult.Rejected -> {
+                if (verification.reasonCode == "IGNORED_NON_DMS") {
+                    return SmsExecutionOutcome(
+                        matchedDmsProtocol = false,
+                        accepted = false,
+                        action = null,
+                        reasonCode = "IGNORED_NON_DMS",
+                        message = "Not a DMS Mulika Mwizi command."
+                    )
+                }
                 // Never log command secrets or raw message body
                 if (verification.reasonCode != "DUPLICATE_DEBOUNCED") {
                     stateStore.appendSecurityEvent(

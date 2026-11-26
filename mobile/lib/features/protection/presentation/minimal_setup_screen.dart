@@ -114,12 +114,12 @@ class _MinimalSetupScreenState extends ConsumerState<MinimalSetupScreen>
   String _buildFullRecoveryExportText(String deviceId) {
     final keyText = _savedKeyForStep4 ?? '<YOUR_SAVED_KEY>';
     final buf = StringBuffer()
-      ..writeln('MULIKA MWIZI — EMERGENCY RECOVERY KIT (STORE SAFELY OFF-DEVICE)')
+      ..writeln('DMS MULIKA MWIZI — EMERGENCY RECOVERY KIT (STORE SAFELY OFF-DEVICE)')
       ..writeln('Device ID: $deviceId')
       ..writeln('')
       ..writeln('1. SMS / WhatsApp / Email Trigger Commands:')
-      ..writeln('   Activate:   DMS activate $keyText')
-      ..writeln('   Deactivate: DMS deactivate $keyText')
+      ..writeln('   Trigger Alarm:  $keyText')
+      ..writeln('   Stop Remotely:  STOP $keyText')
       ..writeln('')
       ..writeln('2. Offline Single-Use Backup Recovery Codes:');
     for (final c in _backupCodes) {
@@ -299,23 +299,25 @@ class _MinimalSetupScreenState extends ConsumerState<MinimalSetupScreen>
               ),
             ),
 
-            // STEP 3: Configure Real Secret Command Key & Recovery PIN
+            // STEP 3: Configure Real Secret Alert Key & Recovery PIN
             Step(
-              title: const Text('3. Set Secret Key & Recovery PIN'),
-              subtitle: const Text('Stored PBKDF2-hashed in Android Keystore'),
+              title: const Text('3. Set Secret Alert Key & Recovery PIN'),
+              subtitle: const Text('Any unique word, sentence, or numbers — stored hashed'),
               isActive: _step >= 2,
               state: _step > 2 ? StepState.complete : StepState.indexed,
               content: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Choose your own secret activation key (never hardcoded) and a separate Local Emergency Recovery PIN.',
+                    'Pick a clever, unique word, sentence, or series of numbers nobody could ever send you accidentally (no "DMS activate" prefix needed). Triggering blasts a very loud siren that can disturb the peace.',
+                    style: TextStyle(fontSize: 12.5, height: 1.4),
                   ),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _customKeyCtrl,
                     decoration: const InputDecoration(
-                      labelText: 'Your Secret Command Key (min 4 chars)',
+                      labelText: 'Your Unique Alert Word / Sentence / Numbers (min 4 chars)',
+                      hintText: 'e.g. kiboko blue 9042',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -374,7 +376,7 @@ class _MinimalSetupScreenState extends ConsumerState<MinimalSetupScreen>
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Activate:    DMS activate $_savedKeyForStep4',
+                            'Trigger Alarm:  $_savedKeyForStep4',
                             style: const TextStyle(
                               fontFamily: 'monospace',
                               color: DmsColors.alertRed,
@@ -383,7 +385,7 @@ class _MinimalSetupScreenState extends ConsumerState<MinimalSetupScreen>
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Deactivate: DMS deactivate $_savedKeyForStep4',
+                            'Stop Remotely:  STOP $_savedKeyForStep4',
                             style: const TextStyle(
                               fontFamily: 'monospace',
                               color: DmsColors.neonEmerald,

@@ -151,6 +151,15 @@ class _FutureLoginScreenState extends ConsumerState<FutureLoginScreen> {
                     icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
                     label: const Text('Create New Account'),
                   ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/onboarding');
+                    },
+                    icon: const Icon(Icons.info_outline_rounded, size: 17),
+                    label: const Text('How DMS Mulika Mwizi Works & Permissions'),
+                  ),
                 ],
               ),
             ),
