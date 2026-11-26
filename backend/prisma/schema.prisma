@@ -1,0 +1,394 @@
+// DMS — Dead Man Switch PostgreSQL Schema (Prisma ORM)
+// Strict device-level data isolation; account-free device operation; zero internet device-control tables.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum DeviceEnrollmentStatus {
+  ENROLLED
+  SUSPENDED
+  UNENROLLED
+}
+
+enum IncidentStatus {
+  ACTIVE
+  RECOVERY_PENDING
+  RECOVERED
+  CLOSED
+}
+
+enum SyncBatchStatus {
+  ACCEPTED
+  PARTIAL
+  REJECTED
+}
+
+enum ActorType {
+  DEVICE
+  PORTAL_SESSION
+  SYSTEM
+  USER_FUTURE
+  USER
+  ADMIN
+}
+
+enum UserRole {
+  USER
+  ADMIN
+}
+
+enum LicenseStatus {
+  UNPAID
+  TRIAL_REQUESTED
+  TRIAL_ACTIVE
+  PENDING_PAYMENT
+  PAID_LIFETIME
+  SUSPENDED
+}
+
+enum PaymentMethod {
+  MPESA_STK
+  MPESA_MANUAL
+  DIRECT_TRANSFER
+  CARD_USD
+  ADMIN_GRANTED
+}
+
+enum PaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REJECTED
+}
+
+model Device {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  appDeviceId            String                 @unique @map("app_device_id") @db.VarChar(64)
+  nickname               String?                @db.VarChar(100)
+  manufacturer           String?                @db.VarChar(80)
+  model                  String?                @db.VarChar(120)
+  androidVersion         String?                @map("android_version") @db.VarChar(40)
+  appVersion             String?                @map("app_version") @db.VarChar(40)
+  enrollmentStatus       DeviceEnrollmentStatus @default(ENROLLED) @map("enrollment_status")
+  enrolledAt             DateTime               @default(now()) @map("enrolled_at") @db.Timestamptz
+  unenrolledAt           DateTime?              @map("unenrolled_at") @db.Timestamptz
+  lastSyncAt             DateTime?              @map("last_sync_at") @db.Timestamptz
+  retentionDays          Int                    @default(30) @map("retention_days")
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz
+
+  credentials            DeviceCredential[]
+  portalCredentials      RecoveryPortalCredential[]
+  portalSessions         RecoveryPortalSession[]
+  incidents              RecoveryIncident[]
+  locations              LocationRecord[]
+  statusRecords          DeviceStatusRecord[]
+  syncLogs               SynchronizationLog[]
+  consentRecords         ConsentRecord[]
+  auditLogs              AuditLog[]
+  accountAssociations    DeviceAccountAssociation[]
+
+  @@index([enrollmentStatus])
+  @@map("devices")
+}
+
+model DeviceCredential {
+  id               String    @id @default(uuid()) @db.Uuid
+  deviceId         String    @map("device_id") @db.Uuid
+  keyId            String    @unique @map("key_id") @db.VarChar(64)
+  secretHash       String    @map("secret_hash") @db.VarChar(256)
+  salt             String    @db.VarChar(64)
+  active           Boolean   @default(true)
+  rotatedAt        DateTime? @map("rotated_at") @db.Timestamptz
+  revokedAt        DateTime? @map("revoked_at") @db.Timestamptz
+  lastUsedAt       DateTime? @map("last_used_at") @db.Timestamptz
+  createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  device           Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, active])
+  @@map("device_credentials")
+}
+
+model RecoveryPortalCredential {
+  id                String    @id @default(uuid()) @db.Uuid
+  deviceId          String    @map("device_id") @db.Uuid
+  credentialHash    String    @map("credential_hash") @db.VarChar(256)
+  salt              String    @db.VarChar(64)
+  label             String?   @db.VarChar(80)
+  active            Boolean   @default(true)
+  failedAttempts    Int       @default(0) @map("failed_attempts")
+  lockedUntil       DateTime? @map("locked_until") @db.Timestamptz
+  lastVerifiedAt    DateTime? @map("last_verified_at") @db.Timestamptz
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  device            Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, active])
+  @@map("recovery_portal_credentials")
+}
+
+model RecoveryPortalSession {
+  id           String    @id @default(uuid()) @db.Uuid
+  deviceId     String    @map("device_id") @db.Uuid
+  tokenHash    String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt    DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+  clientIp     String?   @map("client_ip") @db.VarChar(64)
+  userAgent    String?   @map("user_agent") @db.VarChar(255)
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  device       Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, expiresAt])
+  @@map("recovery_portal_sessions")
+}
+
+model RecoveryIncident {
+  id                  String         @id @default(uuid()) @db.Uuid
+  deviceId            String         @map("device_id") @db.Uuid
+  clientIncidentId    String         @map("client_incident_id") @db.VarChar(64)
+  status              IncidentStatus @default(ACTIVE)
+  triggerSource       String         @default("AUTHENTICATED_SMS") @map("trigger_source") @db.VarChar(40)
+  activatedAt         DateTime       @map("activated_at") @db.Timestamptz
+  recoveredAt         DateTime?      @map("recovered_at") @db.Timestamptz
+  recoveryMethod      String?        @map("recovery_method") @db.VarChar(40)
+  notes               String?        @db.Text
+  createdAt           DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+
+  device              Device           @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  locations           LocationRecord[]
+
+  @@unique([deviceId, clientIncidentId])
+  @@index([deviceId, status])
+  @@index([deviceId, activatedAt])
+  @@map("recovery_incidents")
+}
+
+model LocationRecord {
+  id                   String            @id @default(uuid()) @db.Uuid
+  deviceId             String            @map("device_id") @db.Uuid
+  incidentId           String?           @map("incident_id") @db.Uuid
+  clientRecordId       String            @map("client_record_id") @db.VarChar(64)
+  latitude             Float
+  longitude            Float
+  accuracyMeters       Float             @map("accuracy_meters")
+  altitudeMeters       Float?            @map("altitude_meters")
+  speedMps             Float?            @map("speed_mps")
+  provider             String            @default("gnss") @db.VarChar(32)
+  batteryPercent       Int?              @map("battery_percent")
+  connectivityStatus   String?           @map("connectivity_status") @db.VarChar(40)
+  recordedAt           DateTime          @map("recorded_at") @db.Timestamptz
+  uploadedAt           DateTime          @default(now()) @map("uploaded_at") @db.Timestamptz
+
+  device               Device            @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  incident             RecoveryIncident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@unique([deviceId, clientRecordId])
+  @@index([deviceId, recordedAt])
+  @@index([incidentId, recordedAt])
+  @@map("location_records")
+}
+
+model DeviceStatusRecord {
+  id                  String   @id @default(uuid()) @db.Uuid
+  deviceId            String   @map("device_id") @db.Uuid
+  clientStatusId      String?  @map("client_status_id") @db.VarChar(64)
+  protectionState     String   @map("protection_state") @db.VarChar(40)
+  batteryPercent      Int?     @map("battery_percent")
+  isCharging          Boolean? @map("is_charging")
+  powerSaveMode       Boolean? @map("power_save_mode")
+  connectivityStatus  String?  @map("connectivity_status") @db.VarChar(40)
+  appVersion          String?  @map("app_version") @db.VarChar(40)
+  recordedAt          DateTime @map("recorded_at") @db.Timestamptz
+  uploadedAt          DateTime @default(now()) @map("uploaded_at") @db.Timestamptz
+
+  device              Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, clientStatusId])
+  @@index([deviceId, recordedAt])
+  @@map("device_status_records")
+}
+
+model SynchronizationLog {
+  id                String          @id @default(uuid()) @db.Uuid
+  deviceId          String          @map("device_id") @db.Uuid
+  batchId           String          @map("batch_id") @db.VarChar(64)
+  recordType        String          @map("record_type") @db.VarChar(32)
+  acceptedCount     Int             @default(0) @map("accepted_count")
+  duplicateCount    Int             @default(0) @map("duplicate_count")
+  rejectedCount     Int             @default(0) @map("rejected_count")
+  status            SyncBatchStatus @default(ACCEPTED)
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz
+
+  device            Device          @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, batchId])
+  @@index([deviceId, createdAt])
+  @@map("synchronization_logs")
+}
+
+model ConsentRecord {
+  id           String    @id @default(uuid()) @db.Uuid
+  deviceId     String    @map("device_id") @db.Uuid
+  consentType  String    @map("consent_type") @db.VarChar(64)
+  policyVer    String    @map("policy_version") @db.VarChar(32)
+  granted      Boolean
+  grantedAt    DateTime  @default(now()) @map("granted_at") @db.Timestamptz
+  revokedAt    DateTime? @map("revoked_at") @db.Timestamptz
+
+  device       Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, consentType])
+  @@map("consent_records")
+}
+
+model AuditLog {
+  id          String    @id @default(uuid()) @db.Uuid
+  deviceId    String?   @map("device_id") @db.Uuid
+  actorType   ActorType @map("actor_type")
+  actorId     String?   @map("actor_id") @db.VarChar(128)
+  action      String    @db.VarChar(80)
+  outcome     String    @db.VarChar(32)
+  clientIp    String?   @map("client_ip") @db.VarChar(64)
+  details     Json?
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  device      Device?   @relation(fields: [deviceId], references: [id], onDelete: SetNull)
+
+  @@index([deviceId, createdAt])
+  @@index([action, createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// USER ACCOUNTS, LICENSING, TRIALS & ONE-TIME PAYMENTS (Mulika Mwizi)
+// Offline SMS protection continues operating locally without internet once armed.
+// ============================================================================
+
+model User {
+  id                 String        @id @default(uuid()) @db.Uuid
+  fullName           String        @default("") @map("full_name") @db.VarChar(150)
+  email              String        @unique @db.VarChar(255)
+  phoneNumber        String?       @unique @map("phone_number") @db.VarChar(40)
+  countryCode        String        @default("KE") @map("country_code") @db.VarChar(8)
+  role               UserRole      @default(USER)
+  passwordHash       String        @map("password_hash") @db.VarChar(256)
+  salt               String        @db.VarChar(64)
+  licenseStatus      LicenseStatus @default(UNPAID) @map("license_status")
+  trialRequestedAt   DateTime?     @map("trial_requested_at") @db.Timestamptz
+  trialRequestNote   String?       @map("trial_request_note") @db.Text
+  trialStartsAt      DateTime?     @map("trial_starts_at") @db.Timestamptz
+  trialExpiresAt     DateTime?     @map("trial_expires_at") @db.Timestamptz
+  paidAt             DateTime?     @map("paid_at") @db.Timestamptz
+  emailVerified      Boolean       @default(false) @map("email_verified")
+  mfaEnabled         Boolean       @default(false) @map("mfa_enabled")
+  mfaSecretEnc       String?       @map("mfa_secret_enc") @db.Text
+  passkeyMetadata    Json?         @map("passkey_metadata")
+  disabled           Boolean       @default(false)
+  createdAt          DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt          DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  sessions           UserSession[]
+  recoveryTokens     AccountRecoveryToken[]
+  deviceLinks        DeviceAccountAssociation[]
+  payments           Payment[]
+
+  @@index([licenseStatus])
+  @@index([role])
+  @@map("users")
+}
+
+model Payment {
+  id                  String        @id @default(uuid()) @db.Uuid
+  userId              String        @map("user_id") @db.Uuid
+  amount              Float
+  currency            String        @default("KES") @db.VarChar(8)
+  method              PaymentMethod
+  status              PaymentStatus @default(PENDING)
+  payerPhone          String?       @map("payer_phone") @db.VarChar(40)
+  transactionRef      String?       @map("transaction_ref") @db.VarChar(128)
+  checkoutRequestId   String?       @unique @map("checkout_request_id") @db.VarChar(128)
+  merchantRequestId   String?       @map("merchant_request_id") @db.VarChar(128)
+  notes               String?       @db.Text
+  approvedById        String?       @map("approved_by_id") @db.Uuid
+  approvedAt          DateTime?     @map("approved_at") @db.Timestamptz
+  createdAt           DateTime      @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt           DateTime      @updatedAt @map("updated_at") @db.Timestamptz
+
+  user                User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model BillingSettings {
+  id                        String   @id @default("default") @db.VarChar(32)
+  feeKes                    Float    @default(100) @map("fee_kes")
+  feeUsd                    Float    @default(1) @map("fee_usd")
+  defaultTrialDays          Int      @default(30) @map("default_trial_days")
+  mpesaPaybill              String   @default("") @map("mpesa_paybill") @db.VarChar(64)
+  mpesaAccountName          String   @default("MULIKA MWIZI") @map("mpesa_account_name") @db.VarChar(100)
+  mpesaInstructions         String   @default("Pay via M-Pesa STK Push or send the one-time fee to the Paybill/Till shown above, then enter your M-Pesa confirmation code.") @map("mpesa_instructions") @db.Text
+  bankTransferInstructions  String   @default("International / Direct Transfer ($1 USD or KES 100): Contact KK Dynamic Enterprise Solutions Ltd. or transfer using the bank/mobile details configured by the administrator, then submit your transfer reference for approval.") @map("bank_transfer_instructions") @db.Text
+  usdPaymentLink            String   @default("") @map("usd_payment_link") @db.VarChar(512)
+  updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("billing_settings")
+}
+
+model UserSession {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  tokenHash   String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz
+  clientIp    String?   @map("client_ip") @db.VarChar(64)
+  userAgent   String?   @map("user_agent") @db.VarChar(255)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("user_sessions")
+}
+
+model AccountRecoveryToken {
+  id          String    @id @default(uuid()) @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  purpose     String    @db.VarChar(40)
+  tokenHash   String    @unique @map("token_hash") @db.VarChar(128)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz
+  usedAt      DateTime? @map("used_at") @db.Timestamptz
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@map("account_recovery_tokens")
+}
+
+model DeviceAccountAssociation {
+  id          String    @id @default(uuid()) @db.Uuid
+  deviceId    String    @map("device_id") @db.Uuid
+  userId      String    @map("user_id") @db.Uuid
+  role        String    @default("OWNER") @db.VarChar(32)
+  linkedAt    DateTime  @default(now()) @map("linked_at") @db.Timestamptz
+  unlinkedAt  DateTime? @map("unlinked_at") @db.Timestamptz
+
+  device      Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, userId])
+  @@index([userId])
+  @@map("device_account_associations")
+}

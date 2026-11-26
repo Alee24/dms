@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="DMS Dead Man Switch Logo">
+  <rect width="256" height="256" rx="56" fill="#0B1220"/>
+  <path d="M128 28 L206 56 V126 C206 174 173 211 128 228 C83 211 50 174 50 126 V56 Z" fill="#0F192D" stroke="#2563EB" stroke-width="10" stroke-linejoin="round"/>
+  <rect x="92" y="66" width="72" height="122" rx="12" fill="none" stroke="#3B82F6" stroke-width="4" opacity="0.65"/>
+  <path d="M104 108 A32 32 0 1 0 152 108" fill="none" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round"/>
+  <line x1="128" y1="84" x2="128" y2="124" stroke="#F8FAFC" stroke-width="10" stroke-linecap="round"/>
+  <circle cx="128" cy="176" r="4.5" fill="#DC2626"/>
+</svg>

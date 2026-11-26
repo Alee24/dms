@@ -1,0 +1,6 @@
+# Copy to mobile/android/key.properties locally for production release signing.
+# NEVER commit key.properties or *.jks files to version control.
+storePassword=REPLACE_WITH_KEYSTORE_PASSWORD
+keyPassword=REPLACE_WITH_KEY_PASSWORD
+keyAlias=dms-release
+storeFile=/secure/path/to/dms-release-keystore.jks

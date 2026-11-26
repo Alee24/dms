@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="dms_security_navy">#0B1220</color>
+    <color name="dms_midnight_black">#090E17</color>
+    <color name="dms_security_blue">#2563EB</color>
+    <color name="dms_alert_red">#DC2626</color>
+    <color name="dms_protected_green">#16A34A</color>
+    <color name="dms_warning_amber">#D97706</color>
+    <color name="dms_slate_grey">#64748B</color>
+    <color name="dms_clean_white">#F8FAFC</color>
+</resources>

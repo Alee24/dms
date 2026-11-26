@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="LaunchTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@drawable/launch_background</item>
+        <item name="android:statusBarColor">@color/dms_security_navy</item>
+        <item name="android:navigationBarColor">@color/dms_security_navy</item>
+    </style>
+    <style name="NormalTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">@color/dms_clean_white</item>
+    </style>
+    <style name="LostModeOverlayTheme" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">@color/dms_midnight_black</item>
+        <item name="android:statusBarColor">@color/dms_midnight_black</item>
+        <item name="android:navigationBarColor">@color/dms_midnight_black</item>
+    </style>
+</resources>

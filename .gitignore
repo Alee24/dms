@@ -1,0 +1,20 @@
+# Environment & secrets
+.env
+.mulika-admin-credentials.txt
+infrastructure/certs/
+
+# Node / Backend / Portal
+node_modules/
+dist/
+coverage/
+*.log
+
+# Flutter / Android build artifacts
+mobile/build/
+mobile/.dart_tool/
+mobile/android/.gradle/
+*.apk
+*.aab
+*.jks
+*.keystore
+.DS_Store

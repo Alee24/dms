@@ -1,0 +1,122 @@
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
+import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import {
+  AdminAuthGuard,
+  AuthenticatedUserRequest,
+} from '../../common/guards/user-auth.guard';
+import {
+  AdminCreateUserDto,
+  GrantTrialDto,
+  RejectPaymentDto,
+  UpdateBillingSettingsDto,
+  UpdateLicenseDto,
+} from './admin.dto';
+import { AdminService } from './admin.service';
+
+@ApiTags('Administrator Management Console')
+@ApiBearerAuth()
+@UseGuards(AdminAuthGuard)
+@Controller('api/v1/admin')
+export class AdminController {
+  constructor(private readonly adminService: AdminService) {}
+
+  @Get('overview')
+  @ApiOperation({ summary: 'Return dashboard KPIs: users, trials, payments, alerts, devices & revenue.' })
+  overview() {
+    return this.adminService.getOverview();
+  }
+
+  @Get('users')
+  @ApiOperation({ summary: 'List enrolled users, phone numbers, licenses, devices, and alert counts.' })
+  listUsers(
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.adminService.listUsers(search, status);
+  }
+
+  @Post('users')
+  @ApiOperation({ summary: 'Create a user directly from the admin dashboard.' })
+  createUser(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: AdminCreateUserDto,
+  ) {
+    return this.adminService.createUser(req.authUser!, dto, req.ip);
+  }
+
+  @Patch('users/:id/trial')
+  @ApiOperation({ summary: 'Grant a trial (e.g. 30 days) or revoke a user trial.' })
+  grantTrial(
+    @Req() req: AuthenticatedUserRequest,
+    @Param('id') id: string,
+    @Body() dto: GrantTrialDto,
+  ) {
+    return this.adminService.grantOrRevokeTrial(req.authUser!, id, dto, req.ip);
+  }
+
+  @Patch('users/:id/license')
+  @ApiOperation({ summary: 'Update a user license status (PAID_LIFETIME, UNPAID, SUSPENDED).' })
+  updateLicense(
+    @Req() req: AuthenticatedUserRequest,
+    @Param('id') id: string,
+    @Body() dto: UpdateLicenseDto,
+  ) {
+    return this.adminService.updateUserLicense(req.authUser!, id, dto, req.ip);
+  }
+
+  @Get('payments')
+  @ApiOperation({ summary: 'List all M-Pesa and direct transfer payment submissions.' })
+  listPayments(@Query('status') status?: string) {
+    return this.adminService.listPayments(status);
+  }
+
+  @Post('payments/:id/approve')
+  @ApiOperation({ summary: 'Approve a pending payment and activate lifetime license.' })
+  approvePayment(
+    @Req() req: AuthenticatedUserRequest,
+    @Param('id') id: string,
+  ) {
+    return this.adminService.approvePayment(req.authUser!, id, req.ip);
+  }
+
+  @Post('payments/:id/reject')
+  @ApiOperation({ summary: 'Reject a pending payment submission.' })
+  rejectPayment(
+    @Req() req: AuthenticatedUserRequest,
+    @Param('id') id: string,
+    @Body() dto: RejectPaymentDto,
+  ) {
+    return this.adminService.rejectPayment(req.authUser!, id, dto, req.ip);
+  }
+
+  @Get('alerts')
+  @ApiOperation({ summary: 'List all recovery alerts triggered across enrolled users and devices.' })
+  listAlerts() {
+    return this.adminService.listAlerts();
+  }
+
+  @Get('settings/billing')
+  @ApiOperation({ summary: 'Read current one-time fee, trial duration, M-Pesa & bank transfer settings.' })
+  getBillingSettings() {
+    return this.adminService.getBillingSettings();
+  }
+
+  @Patch('settings/billing')
+  @ApiOperation({ summary: 'Update one-time fee (KES/USD), trial duration, M-Pesa & bank transfer details.' })
+  updateBillingSettings(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: UpdateBillingSettingsDto,
+  ) {
+    return this.adminService.updateBillingSettings(req.authUser!, dto, req.ip);
+  }
+}

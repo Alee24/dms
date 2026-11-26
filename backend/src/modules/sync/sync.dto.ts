@@ -1,0 +1,161 @@
+import { Type } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  ArrayMinSize,
+  IsArray,
+  IsBoolean,
+  IsDateString,
+  IsIn,
+  IsInt,
+  IsNumber,
+  IsOptional,
+  IsString,
+  Length,
+  Max,
+  Min,
+  ValidateNested,
+} from 'class-validator';
+
+export class LocationItemDto {
+  @IsString()
+  @Length(8, 64)
+  clientRecordId!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(4, 64)
+  clientIncidentId?: string;
+
+  @IsNumber()
+  @Min(-90)
+  @Max(90)
+  latitude!: number;
+
+  @IsNumber()
+  @Min(-180)
+  @Max(180)
+  longitude!: number;
+
+  @IsNumber()
+  @Min(0)
+  @Max(100000)
+  accuracyMeters!: number;
+
+  @IsOptional()
+  @IsNumber()
+  altitudeMeters?: number;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  speedMps?: number;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 32)
+  provider?: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  batteryPercent?: number;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 40)
+  connectivityStatus?: string;
+
+  @IsDateString()
+  recordedAt!: string;
+}
+
+export class SyncLocationsBatchDto {
+  @IsString()
+  @Length(8, 64)
+  batchId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => LocationItemDto)
+  records!: LocationItemDto[];
+}
+
+export class SyncStatusDto {
+  @IsOptional()
+  @IsString()
+  @Length(8, 64)
+  clientStatusId?: string;
+
+  @IsString()
+  @IsIn([
+    'UNCONFIGURED',
+    'NORMAL',
+    'PROTECTION_READY',
+    'LOST_MODE',
+    'RECOVERY_PENDING',
+    'RECOVERED',
+    'PROTECTION_DEGRADED',
+  ])
+  protectionState!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  batteryPercent?: number;
+
+  @IsOptional()
+  @IsBoolean()
+  isCharging?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  powerSaveMode?: boolean;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 40)
+  connectivityStatus?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(1, 40)
+  appVersion?: string;
+
+  @IsDateString()
+  recordedAt!: string;
+}
+
+export class SyncIncidentDto {
+  @IsString()
+  @Length(4, 64)
+  clientIncidentId!: string;
+
+  @IsIn(['ACTIVE', 'RECOVERY_PENDING', 'RECOVERED', 'CLOSED'])
+  status!: 'ACTIVE' | 'RECOVERY_PENDING' | 'RECOVERED' | 'CLOSED';
+
+  @IsOptional()
+  @IsString()
+  @Length(2, 40)
+  triggerSource?: string;
+
+  @IsDateString()
+  activatedAt!: string;
+
+  @IsOptional()
+  @IsDateString()
+  recoveredAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(2, 40)
+  recoveryMethod?: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(0, 500)
+  notes?: string;
+}

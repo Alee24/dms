@@ -1,0 +1,235 @@
+export interface AdminUser {
+  id: string;
+  fullName: string;
+  email: string;
+  phoneNumber: string | null;
+  countryCode: string;
+  role: 'USER' | 'ADMIN';
+  licenseStatus:
+    | 'UNPAID'
+    | 'TRIAL_REQUESTED'
+    | 'TRIAL_ACTIVE'
+    | 'PENDING_PAYMENT'
+    | 'PAID_LIFETIME'
+    | 'SUSPENDED';
+  hasActiveLicense: boolean;
+  trialRequestedAt: string | null;
+  trialRequestNote: string | null;
+  trialStartsAt: string | null;
+  trialExpiresAt: string | null;
+  trialDaysRemaining: number;
+  paidAt: string | null;
+  disabled: boolean;
+  createdAt: string;
+  devicesCount?: number;
+  alertsCount?: number;
+  locationsCount?: number;
+  latestPayment?: AdminPayment | null;
+}
+
+export interface AdminPayment {
+  id: string;
+  userId: string;
+  amount: number;
+  currency: string;
+  method: string;
+  status: 'PENDING' | 'COMPLETED' | 'FAILED' | 'REJECTED';
+  payerPhone: string | null;
+  transactionRef: string | null;
+  notes: string | null;
+  approvedAt: string | null;
+  createdAt: string;
+  user?: {
+    id: string;
+    fullName: string;
+    email: string;
+    phoneNumber: string | null;
+    countryCode: string;
+    licenseStatus: string;
+  };
+}
+
+export interface AdminAlert {
+  id: string;
+  clientIncidentId: string;
+  status: string;
+  triggerSource: string;
+  activatedAt: string;
+  recoveredAt: string | null;
+  recoveryMethod: string | null;
+  device: {
+    id: string;
+    appDeviceId: string;
+    nickname: string | null;
+    manufacturer: string | null;
+    model: string | null;
+  };
+  owner: {
+    id: string;
+    fullName: string;
+    email: string;
+    phoneNumber: string | null;
+    countryCode: string;
+  } | null;
+  latestLocation: {
+    latitude: number;
+    longitude: number;
+    accuracyMeters: number;
+    batteryPercent: number | null;
+    recordedAt: string;
+  } | null;
+}
+
+export interface BillingSettings {
+  id: string;
+  feeKes: number;
+  feeUsd: number;
+  defaultTrialDays: number;
+  mpesaPaybill: string;
+  mpesaAccountName: string;
+  mpesaInstructions: string;
+  bankTransferInstructions: string;
+  usdPaymentLink: string;
+}
+
+export interface AdminOverview {
+  metrics: {
+    totalUsers: number;
+    paidUsers: number;
+    activeTrials: number;
+    trialRequests: number;
+    pendingPayments: number;
+    totalDevices: number;
+    totalAlerts: number;
+    activeAlerts: number;
+    revenueKes: number;
+    revenueUsd: number;
+  };
+  billingSettings: BillingSettings;
+}
+
+const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
+
+async function request<T>(
+  path: string,
+  options: RequestInit = {},
+  token?: string,
+): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) ?? {}),
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  const text = await res.text();
+  let data: unknown = {};
+  try {
+    data = text ? JSON.parse(text) : {};
+  } catch {
+    data = { message: text };
+  }
+  if (!res.ok) {
+    const msg =
+      (data as { message?: string | string[] })?.message ??
+      `Request failed (${res.status})`;
+    throw new Error(Array.isArray(msg) ? msg.join(', ') : msg);
+  }
+  return data as T;
+}
+
+export const adminApi = {
+  login: (identifier: string, password: string) =>
+    request<{ accessToken: string; expiresAt: string; user: AdminUser }>(
+      '/api/v1/auth/login',
+      { method: 'POST', body: JSON.stringify({ identifier, password }) },
+    ),
+
+  logout: (token: string) =>
+    request('/api/v1/auth/logout', { method: 'POST' }, token),
+
+  getOverview: (token: string) =>
+    request<AdminOverview>('/api/v1/admin/overview', {}, token),
+
+  listUsers: (token: string, search = '', status = 'ALL') => {
+    const qs = new URLSearchParams();
+    if (search.trim()) qs.set('search', search.trim());
+    if (status && status !== 'ALL') qs.set('status', status);
+    return request<{ users: AdminUser[] }>(
+      `/api/v1/admin/users?${qs.toString()}`,
+      {},
+      token,
+    );
+  },
+
+  createUser: (
+    token: string,
+    payload: {
+      fullName: string;
+      email: string;
+      phoneNumber: string;
+      countryCode: string;
+      password: string;
+      role?: 'USER' | 'ADMIN';
+      initialLicense: 'UNPAID' | 'TRIAL_ACTIVE' | 'PAID_LIFETIME';
+      trialDays?: number;
+    },
+  ) =>
+    request<{ user: AdminUser }>(
+      '/api/v1/admin/users',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  grantTrial: (token: string, userId: string, days: number, revoke = false) =>
+    request<{ message: string; user: AdminUser }>(
+      `/api/v1/admin/users/${userId}/trial`,
+      { method: 'PATCH', body: JSON.stringify({ days, revoke }) },
+      token,
+    ),
+
+  updateLicense: (
+    token: string,
+    userId: string,
+    licenseStatus: AdminUser['licenseStatus'],
+    disabled?: boolean,
+  ) =>
+    request<{ user: AdminUser }>(
+      `/api/v1/admin/users/${userId}/license`,
+      { method: 'PATCH', body: JSON.stringify({ licenseStatus, disabled }) },
+      token,
+    ),
+
+  listPayments: (token: string, status = 'ALL') => {
+    const qs = status && status !== 'ALL' ? `?status=${encodeURIComponent(status)}` : '';
+    return request<{ payments: AdminPayment[] }>(
+      `/api/v1/admin/payments${qs}`,
+      {},
+      token,
+    );
+  },
+
+  approvePayment: (token: string, paymentId: string) =>
+    request<{ message: string }>(
+      `/api/v1/admin/payments/${paymentId}/approve`,
+      { method: 'POST' },
+      token,
+    ),
+
+  rejectPayment: (token: string, paymentId: string, reason: string) =>
+    request<{ message: string }>(
+      `/api/v1/admin/payments/${paymentId}/reject`,
+      { method: 'POST', body: JSON.stringify({ reason }) },
+      token,
+    ),
+
+  listAlerts: (token: string) =>
+    request<{ alerts: AdminAlert[] }>('/api/v1/admin/alerts', {}, token),
+
+  updateBillingSettings: (token: string, payload: Partial<BillingSettings>) =>
+    request<BillingSettings>(
+      '/api/v1/admin/settings/billing',
+      { method: 'PATCH', body: JSON.stringify(payload) },
+      token,
+    ),
+};

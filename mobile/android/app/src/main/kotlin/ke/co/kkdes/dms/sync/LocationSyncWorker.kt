@@ -1,0 +1,167 @@
+package ke.co.kkdes.dms.sync
+
+import android.content.Context
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import ke.co.kkdes.dms.crypto.CryptographicAuthManager
+import ke.co.kkdes.dms.monitoring.BatteryMonitor
+import ke.co.kkdes.dms.monitoring.ConnectivityMonitor
+import ke.co.kkdes.dms.state.ProtectionStateStore
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.OutputStreamWriter
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+/**
+ * One-way HTTPS Recovery Location & Status Synchronization Worker.
+ * - Executes ONLY when internet connectivity is available and the device is explicitly enrolled.
+ * - Uploads pending encrypted local location fixes in idempotent batches.
+ * - NEVER processes remote device-control commands from the server.
+ */
+class LocationSyncWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result {
+        val auth = CryptographicAuthManager(applicationContext)
+        val enrollment = auth.getSyncEnrollment() ?: return Result.success()
+        val (serverBaseUrl, keyId, deviceSecret) = enrollment
+        val appDeviceId = auth.getOrCreateAppDeviceId()
+
+        val stateStore = ProtectionStateStore(applicationContext)
+        val pending = stateStore.getPendingLocations()
+
+        // 1. Upload active or closed incident status if present
+        val activeIncidentId = stateStore.getActiveIncidentId()
+        if (!activeIncidentId.isNullOrBlank()) {
+            val iso = isoUtc(stateStore.getActiveIncidentStartedMs().takeIf { it > 0 } ?: System.currentTimeMillis())
+            val incidentBody = JSONObject().apply {
+                put("clientIncidentId", activeIncidentId)
+                put("status", "ACTIVE")
+                put("triggerSource", "AUTHENTICATED_SMS")
+                put("activatedAt", iso)
+            }
+            postJson("$serverBaseUrl/api/v1/sync/incidents", appDeviceId, keyId, deviceSecret, incidentBody)
+        }
+
+        // 2. Upload battery/connectivity status snapshot
+        val battery = BatteryMonitor(applicationContext).getBatterySnapshot()
+        val conn = ConnectivityMonitor(applicationContext).getConnectivitySnapshot()
+        val statusBody = JSONObject().apply {
+            put("clientStatusId", "st_${UUID.randomUUID().toString().replace("-", "").take(16)}")
+            put("protectionState", stateStore.getProtectionMode().name)
+            put("batteryPercent", battery["percentage"])
+            put("isCharging", battery["isCharging"])
+            put("powerSaveMode", battery["powerSaveMode"])
+            put("connectivityStatus", conn["statusLabel"])
+            put("appVersion", "1.0.0")
+            put("recordedAt", isoUtc(System.currentTimeMillis()))
+        }
+        postJson("$serverBaseUrl/api/v1/sync/status", appDeviceId, keyId, deviceSecret, statusBody)
+
+        // 3. Batch upload pending locations (up to 50 per batch)
+        if (pending.isEmpty()) return Result.success()
+
+        val batch = pending.take(50)
+        val batchPayload = JSONObject().apply {
+            put("batchId", "batch_${UUID.randomUUID().toString().replace("-", "").take(20)}")
+            put("records", JSONArray(batch))
+        }
+
+        val response = postJson(
+            "$serverBaseUrl/api/v1/sync/locations",
+            appDeviceId,
+            keyId,
+            deviceSecret,
+            batchPayload
+        ) ?: return Result.retry()
+
+        val acknowledged = mutableSetOf<String>()
+        response.optJSONArray("acceptedRecordIds")?.let { arr ->
+            for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
+        }
+        response.optJSONArray("duplicateRecordIds")?.let { arr ->
+            for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
+        }
+
+        if (acknowledged.isNotEmpty()) {
+            stateStore.removeSyncedLocations(acknowledged)
+            stateStore.appendSecurityEvent(
+                category = "LOCATION_SYNC",
+                result = "SUCCESS",
+                details = "Synchronized ${acknowledged.size} recovery location record(s)."
+            )
+        }
+
+        return if (stateStore.getPendingLocations().isNotEmpty()) Result.retry() else Result.success()
+    }
+
+    private fun postJson(
+        endpoint: String,
+        appDeviceId: String,
+        keyId: String,
+        secret: String,
+        body: JSONObject
+    ): JSONObject? {
+        if (!endpoint.startsWith("https://")) {
+            return null // Enforce TLS-only transport
+        }
+        return runCatching {
+            val url = URL(endpoint)
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15_000
+                readTimeout = 20_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                setRequestProperty("Authorization", "Bearer $secret")
+                setRequestProperty("X-DMS-Device-Id", appDeviceId)
+                setRequestProperty("X-DMS-Key-Id", keyId)
+            }
+            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { writer ->
+                writer.write(body.toString())
+            }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            conn.disconnect()
+            if (code in 200..299) JSONObject(text) else null
+        }.getOrNull()
+    }
+
+    private fun isoUtc(ms: Long): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US)
+        fmt.timeZone = TimeZone.getTimeZone("UTC")
+        return fmt.format(Date(ms))
+    }
+
+    companion object {
+        private const val WORK_NAME = "dms_recovery_location_sync"
+
+        fun enqueueSync(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = OneTimeWorkRequestBuilder<LocationSyncWorker>()
+                .setConstraints(constraints)
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
+                .build()
+            WorkManager.getInstance(context.applicationContext)
+                .enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.KEEP, req)
+        }
+    }
+}

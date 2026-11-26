@@ -1,0 +1,80 @@
+# Mulika Mwizi — Production VPS Docker Stack (Behind Host Apache2 Reverse Proxy + SSL)
+# Note: Linux/Docker TCP ports must be in 1..65535.
+# Default host loopback bindings:
+#   API_PORT=9891 (NestJS API -> proxied at https://mulika.kkdes.co.ke/api/)
+#   WEB_PORT=9892 (React Admin & Recovery Portal -> proxied at https://mulika.kkdes.co.ke/)
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: mulika-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-mulika_user}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-mulika_db}
+    volumes:
+      - mulika_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-mulika_user} -d ${POSTGRES_DB:-mulika_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - mulika-internal
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: mulika-backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${API_PORT:-9891}:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      APP_DOMAIN: ${APP_DOMAIN:-mulika.kkdes.co.ke}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-mulika_user}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-mulika_db}?schema=public
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://mulika.kkdes.co.ke,http://mulika.kkdes.co.ke}
+      ENABLE_SWAGGER: ${ENABLE_SWAGGER:-false}
+      ADMIN_NAME: ${ADMIN_NAME:-Mulika Mwizi Administrator}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-mettoalex@gmail.com}
+      ADMIN_PHONE: ${ADMIN_PHONE:-+254700000000}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Digital@2026}
+      DEFAULT_FEE_KES: ${DEFAULT_FEE_KES:-100}
+      DEFAULT_FEE_USD: ${DEFAULT_FEE_USD:-1}
+      DEFAULT_TRIAL_DAYS: ${DEFAULT_TRIAL_DAYS:-30}
+      MPESA_ENV: ${MPESA_ENV:-production}
+      MPESA_CONSUMER_KEY: ${MPESA_CONSUMER_KEY:-}
+      MPESA_CONSUMER_SECRET: ${MPESA_CONSUMER_SECRET:-}
+      MPESA_SHORTCODE: ${MPESA_SHORTCODE:-}
+      MPESA_PARTY_B: ${MPESA_PARTY_B:-}
+      MPESA_PASSKEY: ${MPESA_PASSKEY:-}
+      MPESA_TRANSACTION_TYPE: ${MPESA_TRANSACTION_TYPE:-CustomerPayBillOnline}
+      MPESA_CALLBACK_URL: ${MPESA_CALLBACK_URL:-https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback}
+    networks:
+      - mulika-internal
+
+  web-portal:
+    build:
+      context: ./recovery-portal
+      dockerfile: Dockerfile
+    container_name: mulika-web-portal
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:${WEB_PORT:-9892}:80"
+    networks:
+      - mulika-internal
+
+volumes:
+  mulika_pg_data:
+
+networks:
+  mulika-internal:
+    driver: bridge
