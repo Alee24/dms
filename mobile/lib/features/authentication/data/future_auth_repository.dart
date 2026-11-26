@@ -304,3 +304,89 @@ class MulikaAccountRepository {
 final mulikaAccountRepositoryProvider = Provider<MulikaAccountRepository>((ref) {
   return MulikaAccountRepository(ref.watch(nativeBridgeProvider));
 });
+
+class MulikaAccountState {
+  const MulikaAccountState({
+    this.loading = false,
+    this.user,
+    this.billing = const BillingConfig(),
+    this.payments = const [],
+    this.totalAlerts = 0,
+  });
+
+  final bool loading;
+  final MulikaUser? user;
+  final BillingConfig billing;
+  final List<UserPaymentRecord> payments;
+  final int totalAlerts;
+
+  bool get isSignedIn => user != null;
+  bool get isSubscribed => user?.hasActiveLicense == true;
+
+  MulikaAccountState copyWith({
+    bool? loading,
+    MulikaUser? user,
+    bool clearUser = false,
+    BillingConfig? billing,
+    List<UserPaymentRecord>? payments,
+    int? totalAlerts,
+  }) {
+    return MulikaAccountState(
+      loading: loading ?? this.loading,
+      user: clearUser ? null : (user ?? this.user),
+      billing: billing ?? this.billing,
+      payments: payments ?? this.payments,
+      totalAlerts: totalAlerts ?? this.totalAlerts,
+    );
+  }
+}
+
+class MulikaAccountController extends StateNotifier<MulikaAccountState> {
+  MulikaAccountController(this._repo) : super(const MulikaAccountState(loading: true)) {
+    refresh();
+  }
+
+  final MulikaAccountRepository _repo;
+
+  Future<void> refresh() async {
+    final cached = await _repo.getCachedUser();
+    final cfg = await _repo.fetchBillingConfig();
+    state = state.copyWith(
+      loading: false,
+      user: cached,
+      clearUser: cached == null,
+      billing: cfg,
+    );
+    final token = await _repo.getToken();
+    if (token != null && token.isNotEmpty) {
+      try {
+        final (fresh, payments, alerts) = await _repo.refreshProfile();
+        state = state.copyWith(
+          loading: false,
+          user: fresh,
+          payments: payments,
+          totalAlerts: alerts,
+        );
+      } catch (_) {}
+    }
+  }
+
+  void setSignedInUser(MulikaUser user) {
+    state = state.copyWith(loading: false, user: user);
+  }
+
+  Future<void> signOut() async {
+    await _repo.logout();
+    state = state.copyWith(
+      loading: false,
+      clearUser: true,
+      payments: const [],
+      totalAlerts: 0,
+    );
+  }
+}
+
+final mulikaAccountStateProvider =
+    StateNotifierProvider<MulikaAccountController, MulikaAccountState>((ref) {
+  return MulikaAccountController(ref.watch(mulikaAccountRepositoryProvider));
+});

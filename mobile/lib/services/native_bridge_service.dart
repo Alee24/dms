@@ -47,6 +47,12 @@ class NativeBridgeService {
       customKeyConfigured: (map['customKeyConfigured'] as bool?) ?? false,
       notificationListenerEnabled:
           (map['notificationListenerEnabled'] as bool?) ?? false,
+      protectionArmed: (map['protectionArmed'] as bool?) ?? false,
+      smsTriggerEnabled: (map['smsTriggerEnabled'] as bool?) ?? true,
+      whatsappTriggerEnabled: (map['whatsappTriggerEnabled'] as bool?) ?? true,
+      emailTriggerEnabled: (map['emailTriggerEnabled'] as bool?) ?? true,
+      otherNotificationsEnabled:
+          (map['otherNotificationsEnabled'] as bool?) ?? true,
     );
   }
 
@@ -56,6 +62,28 @@ class NativeBridgeService {
           {'enabled': enabled},
         )) ??
         enabled;
+  }
+
+  Future<bool> setProtectionArmed(bool armed) async {
+    return (await _channel.invokeMethod<bool>(
+          'setProtectionArmed',
+          {'armed': armed},
+        )) ??
+        armed;
+  }
+
+  Future<void> setTriggerChannelPreferences({
+    required bool smsEnabled,
+    required bool whatsappEnabled,
+    required bool emailEnabled,
+    required bool otherNotifEnabled,
+  }) async {
+    await _channel.invokeMethod('setTriggerChannelPreferences', {
+      'smsEnabled': smsEnabled,
+      'whatsappEnabled': whatsappEnabled,
+      'emailEnabled': emailEnabled,
+      'otherNotifEnabled': otherNotifEnabled,
+    });
   }
 
   Future<void> setSetupCompleted(bool completed) async {

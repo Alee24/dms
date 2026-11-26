@@ -2,11 +2,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/constants/app_branding.dart';
 import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
 import '../data/future_auth_repository.dart';
 import '../domain/auth_models.dart';
+
+void _notifyPopup(
+  BuildContext context,
+  String message, {
+  bool isError = false,
+}) {
+  if (isError) {
+    HapticFeedback.heavyImpact();
+  } else {
+    HapticFeedback.mediumImpact();
+  }
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: isError ? DmsColors.alertRed : const Color(0xFF0F2948),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+}
 
 class FutureLoginScreen extends ConsumerStatefulWidget {
   const FutureLoginScreen({super.key});
@@ -29,20 +51,30 @@ class _FutureLoginScreenState extends ConsumerState<FutureLoginScreen> {
   }
 
   Future<void> _signIn() async {
+    HapticFeedback.mediumImpact();
+    if (_identifierCtrl.text.trim().isEmpty || _passwordCtrl.text.isEmpty) {
+      setState(() => _error = 'Please enter your email or phone number and password.');
+      _notifyPopup(context, _error!, isError: true);
+      return;
+    }
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
-      await ref.read(mulikaAccountRepositoryProvider).login(
+      final user = await ref.read(mulikaAccountRepositoryProvider).login(
             identifier: _identifierCtrl.text,
             password: _passwordCtrl.text,
           );
+      ref.read(mulikaAccountStateProvider.notifier).setSignedInUser(user);
       if (mounted) {
-        context.go('/auth/account');
+        _notifyPopup(context, 'Welcome back, ${user.fullName}!');
+        context.go('/home');
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      final msg = e.toString();
+      setState(() => _error = msg);
+      if (mounted) _notifyPopup(context, msg, isError: true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -51,27 +83,47 @@ class _FutureLoginScreenState extends ConsumerState<FutureLoginScreen> {
   @override
   Widget build(BuildContext context) {
     return DmsGlassScaffold(
-      appBar: AppBar(title: const Text('Sign In — Mulika Mwizi')),
       body: SafeArea(
         child: ListView(
-          padding: const EdgeInsets.all(DmsSpacing.md),
+          padding: const EdgeInsets.all(DmsSpacing.lg),
           children: [
+            const SizedBox(height: 16),
+            Center(
+              child: Image.asset(
+                'assets/branding/splash_logo.png',
+                width: 112,
+                height: 112,
+                fit: BoxFit.contain,
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              AppBranding.appName,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 26,
+                fontWeight: FontWeight.w800,
+                color: DmsColors.cleanWhite,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Sign in to manage protection and subscription',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: DmsColors.slateGrey, fontSize: 13),
+            ),
+            const SizedBox(height: 24),
             DmsSectionCard(
-              title: 'Account Sign In',
+              title: 'Sign In',
               accentColor: DmsColors.neonCyan,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Text(
-                    'Sign in to mulika.kkdes.co.ke to manage your one-time license, trial status, and linked devices. Offline SMS protection always continues working without internet.',
-                    style: TextStyle(color: DmsColors.slateGrey, fontSize: 13),
-                  ),
-                  const SizedBox(height: 16),
                   TextField(
                     controller: _identifierCtrl,
                     decoration: const InputDecoration(
                       labelText: 'Email or Phone Number',
-                      hintText: 'e.g. +254712345678 or name@example.com',
+                      hintText: '+254712345678 or name@example.com',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -91,9 +143,13 @@ class _FutureLoginScreenState extends ConsumerState<FutureLoginScreen> {
                     onPressed: _loading ? null : _signIn,
                   ),
                   const SizedBox(height: 12),
-                  OutlinedButton(
-                    onPressed: () => context.pushReplacement('/auth/register'),
-                    child: const Text('New User? Create Account / Request Trial'),
+                  OutlinedButton.icon(
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.push('/auth/register');
+                    },
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                    label: const Text('Create New Account'),
                   ),
                 ],
               ),
@@ -147,11 +203,14 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
   }
 
   Future<void> _register() async {
+    HapticFeedback.mediumImpact();
     if (_nameCtrl.text.trim().length < 2 ||
         _emailCtrl.text.trim().isEmpty ||
         _phoneCtrl.text.trim().length < 7 ||
         _passwordCtrl.text.length < 6) {
-      setState(() => _error = 'Please fill all fields (password min 6 characters).');
+      const msg = 'Please fill all fields (password minimum 6 characters).';
+      setState(() => _error = msg);
+      _notifyPopup(context, msg, isError: true);
       return;
     }
     setState(() {
@@ -159,7 +218,7 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
       _error = null;
     });
     try {
-      await ref.read(mulikaAccountRepositoryProvider).register(
+      final user = await ref.read(mulikaAccountRepositoryProvider).register(
             fullName: _nameCtrl.text,
             email: _emailCtrl.text,
             phoneNumber: _phoneCtrl.text,
@@ -168,11 +227,20 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
             requestTrial: _requestTrial,
             trialNote: _trialNoteCtrl.text,
           );
+      ref.read(mulikaAccountStateProvider.notifier).setSignedInUser(user);
       if (mounted) {
-        context.go('/auth/account');
+        _notifyPopup(
+          context,
+          _requestTrial
+              ? 'Account created & free trial requested!'
+              : 'Account created! Complete payment to arm protection.',
+        );
+        context.go('/home');
       }
     } catch (e) {
-      setState(() => _error = e.toString());
+      final msg = e.toString();
+      setState(() => _error = msg);
+      if (mounted) _notifyPopup(context, msg, isError: true);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -181,17 +249,17 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
   @override
   Widget build(BuildContext context) {
     final priceLabel = _countryCode == 'KE'
-        ? 'KES ${_billing.feeKes.toStringAsFixed(0)} one-time fee (M-Pesa / Transfer)'
-        : 'USD \$${_billing.feeUsd.toStringAsFixed(2)} one-time fee (International Transfer)';
+        ? 'KES ${_billing.feeKes.toStringAsFixed(0)} one-time payment via M-Pesa'
+        : 'USD \$${_billing.feeUsd.toStringAsFixed(2)} one-time payment';
 
     return DmsGlassScaffold(
-      appBar: AppBar(title: const Text('Create Account — Mulika Mwizi')),
+      appBar: AppBar(title: const Text('Create Account')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(DmsSpacing.md),
           children: [
             DmsSectionCard(
-              title: 'Enroll & Activate Protection',
+              title: 'New Mulika Mwizi Account',
               accentColor: DmsColors.neonCyan,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -202,7 +270,7 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
                       color: DmsColors.securityBlue.withValues(alpha: 0.18),
                       borderRadius: BorderRadius.circular(12),
                       border: Border.all(
-                        color: DmsColors.neonCyan.withValues(alpha: 0.45),
+                        color: DmsColors.neonCyan.withValues(alpha: 0.4),
                       ),
                     ),
                     child: Column(
@@ -217,11 +285,8 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Or request a ${_billing.defaultTrialDays}-day free trial for administrator approval.',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            color: DmsColors.slateGrey,
-                          ),
+                          'Or request a ${_billing.defaultTrialDays}-day free trial for approval.',
+                          style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
                         ),
                       ],
                     ),
@@ -249,7 +314,7 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
                     value: _countryCode,
-                    decoration: const InputDecoration(labelText: 'Region / Country'),
+                    decoration: const InputDecoration(labelText: 'Region'),
                     items: [
                       DropdownMenuItem(
                         value: 'KE',
@@ -268,29 +333,27 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
                   TextField(
                     controller: _passwordCtrl,
                     obscureText: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Password (min 6 characters)',
-                    ),
+                    decoration: const InputDecoration(labelText: 'Password (min 6 characters)'),
                   ),
                   const SizedBox(height: 10),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     value: _requestTrial,
-                    onChanged: (v) => setState(() => _requestTrial = v ?? false),
+                    onChanged: (v) {
+                      HapticFeedback.selectionClick();
+                      setState(() => _requestTrial = v ?? false);
+                    },
                     title: Text(
                       'Request a ${_billing.defaultTrialDays}-day free trial',
                       style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                    subtitle: const Text(
-                      'Admin will review & activate your trial from mulika.kkdes.co.ke.',
                     ),
                   ),
                   if (_requestTrial) ...[
                     TextField(
                       controller: _trialNoteCtrl,
                       decoration: const InputDecoration(
-                        labelText: 'Optional note for Admin',
-                        hintText: 'e.g. Testing on my Samsung phone',
+                        labelText: 'Optional note',
+                        hintText: 'e.g. Evaluating on my Android phone',
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -301,13 +364,16 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
                   ],
                   const SizedBox(height: 16),
                   DmsGlowButton(
-                    label: _loading ? 'Creating Account...' : 'Create Account & Continue',
+                    label: _loading ? 'Creating Account...' : 'Create Account',
                     icon: Icons.person_add_alt_1_rounded,
                     onPressed: _loading ? null : _register,
                   ),
                   const SizedBox(height: 10),
                   TextButton(
-                    onPressed: () => context.pushReplacement('/auth/login'),
+                    onPressed: () {
+                      HapticFeedback.selectionClick();
+                      context.go('/auth/login');
+                    },
                     child: const Text('Already have an account? Sign In'),
                   ),
                 ],
@@ -320,6 +386,8 @@ class _FutureRegisterScreenState extends ConsumerState<FutureRegisterScreen> {
   }
 }
 
+/// Clean Subscription & Automatic M-Pesa Payment Screen.
+/// No "STK Push" jargon, no manual code submission or direct transfer forms.
 class FutureAccountManagementScreen extends ConsumerStatefulWidget {
   const FutureAccountManagementScreen({super.key});
 
@@ -330,121 +398,80 @@ class FutureAccountManagementScreen extends ConsumerStatefulWidget {
 
 class _FutureAccountManagementScreenState
     extends ConsumerState<FutureAccountManagementScreen> {
-  MulikaUser? _user;
-  BillingConfig _billing = const BillingConfig();
-  List<UserPaymentRecord> _payments = const [];
-  int _totalAlerts = 0;
-  bool _loading = true;
   bool _busy = false;
-  String? _statusMsg;
-
   final _mpesaPhoneCtrl = TextEditingController();
-  final _refCodeCtrl = TextEditingController();
-  String _manualMethod = 'MPESA_MANUAL';
 
   @override
   void initState() {
     super.initState();
-    _loadAll();
+    Future.microtask(() async {
+      await ref.read(mulikaAccountStateProvider.notifier).refresh();
+      final user = ref.read(mulikaAccountStateProvider).user;
+      if (user != null && _mpesaPhoneCtrl.text.isEmpty) {
+        _mpesaPhoneCtrl.text = user.phoneNumber;
+      }
+    });
   }
 
   @override
   void dispose() {
     _mpesaPhoneCtrl.dispose();
-    _refCodeCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _loadAll() async {
-    setState(() => _loading = true);
-    final repo = ref.read(mulikaAccountRepositoryProvider);
-    final cached = await repo.getCachedUser();
-    final cfg = await repo.fetchBillingConfig();
-    if (mounted) {
-      setState(() {
-        _user = cached;
-        _billing = cfg;
-        if (cached != null && _mpesaPhoneCtrl.text.isEmpty) {
-          _mpesaPhoneCtrl.text = cached.phoneNumber;
-        }
-      });
-    }
-    try {
-      final (freshUser, payments, alerts) = await repo.refreshProfile();
-      if (mounted) {
-        setState(() {
-          _user = freshUser;
-          _payments = payments;
-          _totalAlerts = alerts;
-          if (_mpesaPhoneCtrl.text.isEmpty) {
-            _mpesaPhoneCtrl.text = freshUser.phoneNumber;
-          }
-        });
-      }
-    } catch (_) {}
-    if (mounted) setState(() => _loading = false);
-  }
-
-  Future<void> _requestTrial() async {
-    setState(() {
-      _busy = true;
-      _statusMsg = null;
-    });
-    try {
-      final msg = await ref.read(mulikaAccountRepositoryProvider).requestTrial();
-      setState(() => _statusMsg = msg);
-      await _loadAll();
-    } catch (e) {
-      setState(() => _statusMsg = e.toString());
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _sendMpesaStk() async {
+  Future<void> _payWithMpesa() async {
+    HapticFeedback.mediumImpact();
     if (_mpesaPhoneCtrl.text.trim().length < 9) {
-      setState(() => _statusMsg = 'Enter a valid Kenyan M-Pesa phone number.');
+      _notifyPopup(context, 'Enter a valid Kenyan M-Pesa phone number.', isError: true);
       return;
     }
-    setState(() {
-      _busy = true;
-      _statusMsg = null;
-    });
+    setState(() => _busy = true);
     try {
       final res = await ref
           .read(mulikaAccountRepositoryProvider)
           .initiateMpesaStkPush(_mpesaPhoneCtrl.text);
-      setState(() => _statusMsg = (res['message'] ?? 'M-Pesa request sent.').toString());
-      await _loadAll();
+      await ref.read(mulikaAccountStateProvider.notifier).refresh();
+      final sent = res['stkSent'] == true;
+      if (mounted) {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: Text(sent ? 'Check Your Phone' : 'M-Pesa Payment Notice'),
+            content: Text(
+              sent
+                  ? 'An M-Pesa payment prompt has been sent to ${_mpesaPhoneCtrl.text.trim()}. Enter your M-Pesa PIN — Mulika Mwizi will automatically confirm your payment and unlock arming.'
+                  : 'Automated M-Pesa prompt is being finalized on the server. Please tap "Check Payment Status" shortly or request a free trial while we finish setup.',
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () {
+                  HapticFeedback.selectionClick();
+                  Navigator.pop(ctx);
+                },
+                child: const Text('OK'),
+              ),
+            ],
+          ),
+        );
+      }
     } catch (e) {
-      setState(() => _statusMsg = e.toString());
+      if (mounted) _notifyPopup(context, e.toString(), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _submitReference() async {
-    if (_refCodeCtrl.text.trim().length < 4) {
-      setState(() => _statusMsg = 'Enter your M-Pesa confirmation code or transfer reference.');
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _statusMsg = null;
-    });
+  Future<void> _requestTrial() async {
+    HapticFeedback.mediumImpact();
+    setState(() => _busy = true);
     try {
-      final isUsd = _manualMethod == 'DIRECT_TRANSFER' && _user?.countryCode != 'KE';
-      final msg = await ref.read(mulikaAccountRepositoryProvider).submitManualPayment(
-            method: _manualMethod,
-            currency: isUsd ? 'USD' : 'KES',
-            transactionRef: _refCodeCtrl.text,
-            payerPhone: _mpesaPhoneCtrl.text,
-          );
-      _refCodeCtrl.clear();
-      setState(() => _statusMsg = msg);
-      await _loadAll();
+      final msg = await ref.read(mulikaAccountRepositoryProvider).requestTrial();
+      await ref.read(mulikaAccountStateProvider.notifier).refresh();
+      if (mounted) {
+        _notifyPopup(context, msg);
+      }
     } catch (e) {
-      setState(() => _statusMsg = e.toString());
+      if (mounted) _notifyPopup(context, e.toString(), isError: true);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -466,44 +493,55 @@ class _FutureAccountManagementScreenState
 
   @override
   Widget build(BuildContext context) {
+    final acc = ref.watch(mulikaAccountStateProvider);
+    final user = acc.user;
+    final billing = acc.billing;
+
+    if (user != null && _mpesaPhoneCtrl.text.isEmpty) {
+      _mpesaPhoneCtrl.text = user.phoneNumber;
+    }
+
     return DmsGlassScaffold(
       appBar: AppBar(
-        title: const Text('Account, Trial & License'),
+        title: const Text('Subscription & Payment'),
         actions: [
           IconButton(
-            tooltip: 'Refresh License Status',
+            tooltip: 'Check Payment Status',
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: _loadAll,
+            onPressed: () async {
+              HapticFeedback.selectionClick();
+              await ref.read(mulikaAccountStateProvider.notifier).refresh();
+              if (context.mounted) {
+                _notifyPopup(context, 'Subscription status refreshed.');
+              }
+            },
           ),
         ],
       ),
       body: SafeArea(
-        child: _loading
+        child: acc.loading
             ? const Center(child: CircularProgressIndicator())
-            : _user == null
+            : user == null
                 ? ListView(
                     padding: const EdgeInsets.all(DmsSpacing.md),
                     children: [
                       DmsSectionCard(
-                        title: 'Mulika Mwizi Account & One-Time License',
+                        title: 'Sign In Required',
                         accentColor: DmsColors.neonCyan,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Text(
-                              'One-time license: KES ${_billing.feeKes.toStringAsFixed(0)} (Kenya via M-Pesa) or USD \$${_billing.feeUsd.toStringAsFixed(2)} (International).\nYou can also request a ${_billing.defaultTrialDays}-day free trial for administrator approval.',
-                            ),
+                            const Text('Sign in or create an account to activate your one-time license.'),
                             const SizedBox(height: 16),
                             DmsGlowButton(
-                              label: 'Create Account / Request Trial',
-                              icon: Icons.person_add_rounded,
-                              onPressed: () => context.push('/auth/register'),
+                              label: 'Sign In',
+                              icon: Icons.login_rounded,
+                              onPressed: () => context.go('/auth/login'),
                             ),
                             const SizedBox(height: 10),
-                            OutlinedButton.icon(
-                              onPressed: () => context.push('/auth/login'),
-                              icon: const Icon(Icons.login_rounded),
-                              label: const Text('Sign In to Existing Account'),
+                            OutlinedButton(
+                              onPressed: () => context.push('/auth/register'),
+                              child: const Text('Create Account'),
                             ),
                           ],
                         ),
@@ -514,156 +552,111 @@ class _FutureAccountManagementScreenState
                     padding: const EdgeInsets.all(DmsSpacing.md),
                     children: [
                       DmsSectionCard(
-                        title: _user!.fullName,
-                        accentColor: _licenseColor(_user!.licenseStatus),
+                        title: user.fullName,
+                        accentColor: _licenseColor(user.licenseStatus),
                         trailing: DmsStatusChip(
-                          label: _user!.licenseStatus.replaceAll('_', ' '),
-                          color: _licenseColor(_user!.licenseStatus),
+                          label: user.licenseStatus.replaceAll('_', ' '),
+                          color: _licenseColor(user.licenseStatus),
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('${_user!.email} • ${_user!.phoneNumber}'),
-                            const SizedBox(height: 4),
-                            Text(
-                              'Country: ${_user!.countryCode} • Alerts recorded: $_totalAlerts',
-                              style: const TextStyle(color: DmsColors.slateGrey, fontSize: 12.5),
-                            ),
-                            if (_user!.licenseStatus == 'TRIAL_ACTIVE') ...[
-                              const SizedBox(height: 8),
+                            Text('${user.email} • ${user.phoneNumber}'),
+                            const SizedBox(height: 6),
+                            if (user.hasActiveLicense)
                               Text(
-                                'Free trial active — ${_user!.trialDaysRemaining} day(s) remaining (expires ${_user!.trialExpiresAt?.substring(0, 10) ?? ''}).',
+                                user.licenseStatus == 'PAID_LIFETIME'
+                                    ? 'Lifetime protection unlocked. You can arm and disarm Mulika Mwizi anytime.'
+                                    : 'Free trial active (${user.trialDaysRemaining} days remaining). You can arm Mulika Mwizi now.',
                                 style: const TextStyle(
-                                  color: DmsColors.neonCyan,
+                                  color: DmsColors.neonEmerald,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              )
+                            else
+                              const Text(
+                                'Payment or approved trial is required before you can arm Mulika Mwizi.',
+                                style: TextStyle(
+                                  color: DmsColors.warningAmber,
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                            ],
-                            if (_statusMsg != null) ...[
-                              const SizedBox(height: 10),
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: DmsColors.securityBlue.withValues(alpha: 0.2),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: Text(_statusMsg!),
-                              ),
-                            ],
                           ],
                         ),
                       ),
                       const SizedBox(height: DmsSpacing.md),
-                      if (!_user!.hasActiveLicense || _user!.licenseStatus == 'TRIAL_ACTIVE') ...[
+                      if (!user.hasActiveLicense || user.licenseStatus == 'TRIAL_ACTIVE') ...[
                         DmsSectionCard(
-                          title: 'Pay One-Time License Fee',
+                          title: 'Activate One-Time License',
                           accentColor: DmsColors.neonEmerald,
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               Text(
-                                'Kenya: KES ${_billing.feeKes.toStringAsFixed(0)} (M-Pesa)  •  International: USD \$${_billing.feeUsd.toStringAsFixed(2)}',
+                                'Kenya: KES ${billing.feeKes.toStringAsFixed(0)} one-time   •   International: USD \$${billing.feeUsd.toStringAsFixed(2)} one-time',
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   color: DmsColors.neonEmerald,
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              if (_billing.mpesaPaybill.isNotEmpty)
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(
-                                        'M-Pesa Paybill/Till: ${_billing.mpesaPaybill} (${_billing.mpesaAccountName})',
-                                        style: const TextStyle(fontWeight: FontWeight.w600),
-                                      ),
-                                    ),
-                                    IconButton(
-                                      icon: const Icon(Icons.copy, size: 18),
-                                      onPressed: () {
-                                        Clipboard.setData(
-                                          ClipboardData(text: _billing.mpesaPaybill),
-                                        );
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(content: Text('Copied Paybill/Till')),
-                                        );
-                                      },
-                                    ),
-                                  ],
-                                ),
-                              Text(
-                                _billing.mpesaInstructions,
-                                style: const TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                              const Text(
+                                'Enter your M-Pesa phone number and tap Pay Now. You will receive an automatic M-Pesa prompt on your phone, and your license activates automatically once confirmed.',
+                                style: TextStyle(fontSize: 13, color: DmsColors.slateGrey),
                               ),
-                              const SizedBox(height: 12),
+                              const SizedBox(height: 14),
                               TextField(
                                 controller: _mpesaPhoneCtrl,
                                 keyboardType: TextInputType.phone,
                                 decoration: const InputDecoration(
-                                  labelText: 'M-Pesa Phone Number (Kenya)',
+                                  labelText: 'M-Pesa Phone Number',
                                   hintText: '0712345678',
                                 ),
                               ),
-                              const SizedBox(height: 10),
+                              const SizedBox(height: 14),
                               DmsGlowButton(
                                 label: _busy
-                                    ? 'Processing...'
-                                    : 'Pay KES ${_billing.feeKes.toStringAsFixed(0)} via M-Pesa STK Push',
-                                icon: Icons.phone_android_rounded,
-                                onPressed: _busy ? null : _sendMpesaStk,
-                              ),
-                              const Divider(height: 28),
-                              const Text(
-                                'Submit M-Pesa Code or Direct Money Transfer Reference',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                _billing.bankTransferInstructions,
-                                style: const TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
-                              ),
-                              const SizedBox(height: 10),
-                              DropdownButtonFormField<String>(
-                                value: _manualMethod,
-                                decoration: const InputDecoration(labelText: 'Payment Channel'),
-                                items: [
-                                  DropdownMenuItem(
-                                    value: 'MPESA_MANUAL',
-                                    child: Text('M-Pesa Confirmation Code (KES ${_billing.feeKes.toStringAsFixed(0)})'),
-                                  ),
-                                  DropdownMenuItem(
-                                    value: 'DIRECT_TRANSFER',
-                                    child: Text(
-                                      'Direct Money Transfer (${_user!.countryCode == 'KE' ? 'KES ${_billing.feeKes.toStringAsFixed(0)}' : 'USD \$${_billing.feeUsd.toStringAsFixed(2)}'})',
-                                    ),
-                                  ),
+                                    ? 'Sending M-Pesa Prompt...'
+                                    : 'Pay KES ${billing.feeKes.toStringAsFixed(0)} with M-Pesa',
+                                icon: Icons.payments_rounded,
+                                colors: const [
+                                  Color(0xFF15803D),
+                                  Color(0xFF16A34A),
+                                  Color(0xFF22C55E),
                                 ],
-                                onChanged: (v) {
-                                  if (v != null) setState(() => _manualMethod = v);
-                                },
+                                onPressed: _busy ? null : _payWithMpesa,
                               ),
-                              const SizedBox(height: 10),
-                              TextField(
-                                controller: _refCodeCtrl,
-                                decoration: const InputDecoration(
-                                  labelText: 'Transaction / M-Pesa Reference Code',
-                                  hintText: 'e.g. SLK7H89P2Q or Transfer Ref',
-                                ),
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: _busy
+                                    ? null
+                                    : () async {
+                                        HapticFeedback.mediumImpact();
+                                        await ref
+                                            .read(mulikaAccountStateProvider.notifier)
+                                            .refresh();
+                                        if (context.mounted) {
+                                          final ok = ref
+                                              .read(mulikaAccountStateProvider)
+                                              .isSubscribed;
+                                          _notifyPopup(
+                                            context,
+                                            ok
+                                                ? 'Payment confirmed! Protection can now be armed.'
+                                                : 'Payment still pending confirmation.',
+                                            isError: !ok,
+                                          );
+                                        }
+                                      },
+                                icon: const Icon(Icons.verified_rounded, size: 18),
+                                label: const Text('Verify Payment Status'),
                               ),
-                              const SizedBox(height: 10),
-                              FilledButton.icon(
-                                onPressed: _busy ? null : _submitReference,
-                                icon: const Icon(Icons.verified_rounded),
-                                label: const Text('Submit Payment for Verification'),
-                              ),
-                              if (_user!.licenseStatus == 'UNPAID') ...[
-                                const SizedBox(height: 12),
+                              if (user.licenseStatus == 'UNPAID') ...[
+                                const SizedBox(height: 10),
                                 OutlinedButton.icon(
                                   onPressed: _busy ? null : _requestTrial,
-                                  icon: const Icon(Icons.hourglass_top_rounded),
-                                  label: Text(
-                                    'Request ${_billing.defaultTrialDays}-Day Free Trial',
-                                  ),
+                                  icon: const Icon(Icons.hourglass_top_rounded, size: 18),
+                                  label: Text('Request ${billing.defaultTrialDays}-Day Free Trial'),
                                 ),
                               ],
                             ],
@@ -671,35 +664,14 @@ class _FutureAccountManagementScreenState
                         ),
                         const SizedBox(height: DmsSpacing.md),
                       ],
-                      if (_payments.isNotEmpty) ...[
-                        DmsSectionCard(
-                          title: 'Payment History',
-                          child: Column(
-                            children: _payments
-                                .map(
-                                  (p) => ListTile(
-                                    contentPadding: EdgeInsets.zero,
-                                    title: Text('${p.currency} ${p.amount} • ${p.method}'),
-                                    subtitle: Text(
-                                      'Ref: ${p.transactionRef ?? 'Pending'} • ${p.createdAt.substring(0, 10)}',
-                                    ),
-                                    trailing: DmsStatusChip(
-                                      label: p.status,
-                                      color: p.status == 'COMPLETED'
-                                          ? DmsColors.neonEmerald
-                                          : DmsColors.warningAmber,
-                                    ),
-                                  ),
-                                )
-                                .toList(),
-                          ),
-                        ),
-                        const SizedBox(height: DmsSpacing.md),
-                      ],
                       OutlinedButton.icon(
                         onPressed: () async {
-                          await ref.read(mulikaAccountRepositoryProvider).logout();
-                          await _loadAll();
+                          HapticFeedback.mediumImpact();
+                          await ref.read(mulikaAccountStateProvider.notifier).signOut();
+                          if (context.mounted) {
+                            _notifyPopup(context, 'Signed out.');
+                            context.go('/auth/login');
+                          }
                         },
                         icon: const Icon(Icons.logout_rounded),
                         label: const Text('Sign Out'),

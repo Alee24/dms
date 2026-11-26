@@ -70,9 +70,9 @@ class SettingsScreen extends ConsumerWidget {
                   ListTile(
                     contentPadding: EdgeInsets.zero,
                     leading: const Icon(Icons.account_circle_outlined, color: DmsColors.neonCyan),
-                    title: const Text('Sign Up / Login & License Status'),
+                    title: const Text('Account & Subscription'),
                     subtitle: const Text(
-                      'M-Pesa (KES 100), International (\$1 USD), or Request 30-Day Free Trial',
+                      'M-Pesa one-time payment (KES 100 / \$1 USD) or Free Trial',
                     ),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: () => context.push('/auth/account'),

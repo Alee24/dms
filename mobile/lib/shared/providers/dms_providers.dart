@@ -244,6 +244,26 @@ class DmsController extends StateNotifier<DmsAppState> {
     await refreshAll();
   }
 
+  Future<void> setProtectionArmed(bool armed) async {
+    await _bridge.setProtectionArmed(armed);
+    await refreshAll();
+  }
+
+  Future<void> setTriggerChannelPreferences({
+    required bool smsEnabled,
+    required bool whatsappEnabled,
+    required bool emailEnabled,
+    required bool otherNotifEnabled,
+  }) async {
+    await _bridge.setTriggerChannelPreferences(
+      smsEnabled: smsEnabled,
+      whatsappEnabled: whatsappEnabled,
+      emailEnabled: emailEnabled,
+      otherNotifEnabled: otherNotifEnabled,
+    );
+    await refreshAll();
+  }
+
   Future<void> saveCustomCommandKey(String key) async {
     await _bridge.configureCustomCommandKey(key);
     await refreshAll();

@@ -1,89 +1,150 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import '../../../core/constants/app_branding.dart';
 import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
 import '../../../shared/models/dms_models.dart';
 import '../../../shared/providers/dms_providers.dart';
+import '../../authentication/data/future_auth_repository.dart';
 
 class HomeDashboardScreen extends ConsumerWidget {
   const HomeDashboardScreen({super.key});
 
+  void _toast(BuildContext context, String msg, {bool isError = false}) {
+    if (isError) {
+      HapticFeedback.heavyImpact();
+    } else {
+      HapticFeedback.mediumImpact();
+    }
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          backgroundColor: isError ? DmsColors.alertRed : const Color(0xFF0F2948),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  Future<void> _showSubscriptionRequiredDialog(BuildContext context) async {
+    HapticFeedback.heavyImpact();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Subscription Required'),
+        content: const Text(
+          'You can browse all features freely, but arming Mulika Mwizi requires an active one-time payment or an approved free trial.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Later'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              Navigator.pop(ctx);
+              context.push('/auth/account');
+            },
+            icon: const Icon(Icons.payments_rounded, size: 18),
+            label: const Text('Go to Payment'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _toggleArm(
+    BuildContext context,
+    WidgetRef ref,
+    bool currentlyArmed,
+    bool isSubscribed,
+  ) async {
+    if (!currentlyArmed && !isSubscribed) {
+      await _showSubscriptionRequiredDialog(context);
+      return;
+    }
+    final next = !currentlyArmed;
+    await ref.read(dmsControllerProvider.notifier).setProtectionArmed(next);
+    if (context.mounted) {
+      _toast(
+        context,
+        next
+            ? 'Mulika Mwizi ARMED — Listening for your secret trigger code.'
+            : 'Mulika Mwizi temporarily deactivated (Disarmed).',
+      );
+    }
+  }
+
+  Future<void> _updateChannels(
+    BuildContext context,
+    WidgetRef ref, {
+    required bool sms,
+    required bool whatsapp,
+    required bool email,
+    required bool other,
+    required String summary,
+  }) async {
+    await ref.read(dmsControllerProvider.notifier).setTriggerChannelPreferences(
+          smsEnabled: sms,
+          whatsappEnabled: whatsapp,
+          emailEnabled: email,
+          otherNotifEnabled: other,
+        );
+    if (context.mounted) {
+      _toast(context, summary);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(dmsControllerProvider);
+    final acc = ref.watch(mulikaAccountStateProvider);
     final status = state.status;
-    final theme = Theme.of(context);
-
-    final (statusColor, statusLabel, statusSubtitle) = switch (status.protectionMode) {
-      ProtectionMode.protectionReady => (
-          DmsColors.neonEmerald,
-          'Status: Ready',
-          'Armed and waiting for your DMS activate command via SMS & notifications.'
-        ),
-      ProtectionMode.lostMode => (
-          DmsColors.alertRed,
-          'Status: Alert Mode Active',
-          'Recovery mode is active. Alarm, voice recovery, and GPS tracking are engaged.'
-        ),
-      ProtectionMode.protectionDegraded => (
-          DmsColors.warningAmber,
-          'Status: Attention Needed',
-          'Grant missing permissions or set your custom DMS key to reach Ready status.'
-        ),
-      _ => (
-          DmsColors.neonCyan,
-          'Status: Ready to Configure',
-          'Set your memorable DMS key and permissions to arm instant SMS protection.'
-        ),
-    };
-
-    bool permGranted(String id) =>
-        state.permissions.any((p) => p.id == id && p.granted);
-
-    final lastTestLabel = status.lastTestTimestampMs > 0
-        ? DateFormat.yMMMd().add_jm().format(
-            DateTime.fromMillisecondsSinceEpoch(status.lastTestTimestampMs),
-          )
-        : 'Not tested yet';
+    final armed = status.protectionArmed;
+    final inLostMode = status.protectionMode == ProtectionMode.lostMode;
+    final isSubscribed = acc.isSubscribed;
+    final smsOnly = status.smsTriggerEnabled &&
+        !status.whatsappTriggerEnabled &&
+        !status.emailTriggerEnabled &&
+        !status.otherNotificationsEnabled;
 
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
         centerTitle: true,
         leading: IconButton(
-          tooltip: 'Refresh Status',
-          icon: const Icon(Icons.refresh_rounded),
-          onPressed: () => ref.read(dmsControllerProvider.notifier).refreshAll(),
+          tooltip: 'Subscription & Account',
+          icon: Icon(
+            isSubscribed ? Icons.verified_user_rounded : Icons.payments_outlined,
+            color: isSubscribed ? DmsColors.neonEmerald : DmsColors.warningAmber,
+          ),
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            context.push('/auth/account');
+          },
         ),
-        title: const Column(
-          children: [
-            Text(
-              AppBranding.appName,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.w800,
-                letterSpacing: 1.4,
-              ),
-            ),
-            Text(
-              AppBranding.fullName,
-              style: TextStyle(
-                fontSize: 11,
-                color: DmsColors.slateGrey,
-                letterSpacing: 0.4,
-              ),
-            ),
-          ],
+        title: const Text(
+          AppBranding.appName,
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, letterSpacing: 1.0),
         ),
         actions: [
           IconButton(
-            tooltip: 'Settings',
-            icon: const Icon(Icons.settings_outlined),
-            onPressed: () => context.go('/settings'),
+            tooltip: 'Refresh',
+            icon: const Icon(Icons.refresh_rounded),
+            onPressed: () async {
+              HapticFeedback.selectionClick();
+              await ref.read(dmsControllerProvider.notifier).refreshAll();
+              await ref.read(mulikaAccountStateProvider.notifier).refresh();
+              if (context.mounted) _toast(context, 'Status refreshed.');
+            },
           ),
         ],
       ),
@@ -91,7 +152,10 @@ class HomeDashboardScreen extends ConsumerWidget {
         top: false,
         child: RefreshIndicator(
           color: DmsColors.neonCyan,
-          onRefresh: () => ref.read(dmsControllerProvider.notifier).refreshAll(),
+          onRefresh: () async {
+            await ref.read(dmsControllerProvider.notifier).refreshAll();
+            await ref.read(mulikaAccountStateProvider.notifier).refresh();
+          },
           child: ListView(
             padding: const EdgeInsets.fromLTRB(
               DmsSpacing.md,
@@ -100,254 +164,263 @@ class HomeDashboardScreen extends ConsumerWidget {
               DmsSpacing.lg,
             ),
             children: [
-              // Hero Glowing Shield Orb (matching reference design)
-              Column(
-                children: [
-                  const SizedBox(height: 6),
-                  _HeroShieldOrb(color: statusColor),
-                  const SizedBox(height: 18),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: statusColor,
-                          boxShadow: [
-                            BoxShadow(
-                              color: statusColor.withValues(alpha: 0.8),
-                              blurRadius: 10,
-                            ),
-                          ],
+              // Subscription Banner if unpaid
+              if (!isSubscribed) ...[
+                InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    HapticFeedback.mediumImpact();
+                    context.push('/auth/account');
+                  },
+                  child: DmsGlassPanel(
+                    borderColor: DmsColors.warningAmber.withValues(alpha: 0.7),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.lock_outline_rounded, color: DmsColors.warningAmber),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Payment Required to Arm Protection',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFFFDE68A),
+                                  fontSize: 13,
+                                ),
+                              ),
+                              Text(
+                                acc.user == null
+                                    ? 'Sign in and complete payment to activate.'
+                                    : 'Tap here to pay KES ${acc.billing.feeKes.toStringAsFixed(0)} via M-Pesa or request a free trial.',
+                                style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        statusLabel,
-                        style: theme.textTheme.titleLarge?.copyWith(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Text(
-                      statusSubtitle,
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(fontSize: 13),
+                        const Icon(Icons.chevron_right_rounded, color: DmsColors.warningAmber),
+                      ],
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 20),
-
-              // Features Ready Frosted Glass Card
-              DmsSectionCard(
-                title: 'Features Ready',
-                trailing: TextButton(
-                  onPressed: () => context.push('/permissions'),
-                  child: const Text('Permissions'),
                 ),
+                const SizedBox(height: DmsSpacing.md),
+              ],
+
+              // 1. BIG FLIP / ARM BUTTON (RED = ARMED, GREEN = DISARMED)
+              _BigArmFlipButton(
+                armed: armed || inLostMode,
+                inLostMode: inLostMode,
+                isSubscribed: isSubscribed,
+                onTap: () {
+                  if (inLostMode) {
+                    HapticFeedback.mediumImpact();
+                    context.push('/recovery');
+                  } else {
+                    _toggleArm(context, ref, armed, isSubscribed);
+                  }
+                },
+              ),
+              const SizedBox(height: DmsSpacing.md),
+
+              // 2. TRANSPARENT PRIVACY & SENSORS OVERVIEW (Replaces homepage logo)
+              DmsSectionCard(
+                title: 'How Tracking & Sensors Work',
+                accentColor: DmsColors.neonCyan,
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _ReadinessRow(
-                      label: 'SMS & Notification Trigger',
-                      ok: (permGranted('receive_sms') || status.notificationListenerEnabled),
-                      detail: status.notificationListenerEnabled
-                          ? 'SMS + Notifications'
-                          : (permGranted('receive_sms') ? 'Direct SMS Ready' : 'Enable Trigger'),
+                    Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: DmsColors.securityBlue.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: DmsColors.neonCyan.withValues(alpha: 0.35),
+                        ),
+                      ),
+                      child: const Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.visibility_off_outlined, color: DmsColors.neonCyan, size: 20),
+                          SizedBox(width: 10),
+                          Expanded(
+                            child: Text(
+                              'No continuous tracking. While idle, ONLY the lightweight code listener runs in the background. GPS, alarm, vibration, and location uploads activate ONLY after your secret trigger code arrives.',
+                              style: TextStyle(fontSize: 12.5, height: 1.4),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    _ReadinessRow(
-                      label: 'Custom Command Key',
-                      ok: status.smsCredentialsConfigured,
-                      detail: status.customKeyConfigured
-                          ? 'Memorable Key Set'
-                          : (status.smsCredentialsConfigured ? 'HMAC Sheet Set' : 'Set Key'),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Sensors activated ONLY when alarm is triggered:',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: DmsColors.slateGrey,
+                      ),
                     ),
-                    _ReadinessRow(
-                      label: 'Supported Device Lock',
-                      ok: status.deviceAdminEnabled || status.demoModeEnabled,
-                      detail: status.demoModeEnabled
-                          ? 'Safe Demo Mode'
-                          : (status.deviceAdminEnabled ? 'Device Admin On' : 'Authorize'),
-                    ),
-                    const _ReadinessRow(
-                      label: 'Offline Recovery Alarm & Voice',
-                      ok: true,
-                      detail: 'Bundled Ready',
-                    ),
-                    _ReadinessRow(
-                      label: 'GPS Location Recovery',
-                      ok: permGranted('fine_location') && status.gpsProviderEnabled,
-                      detail: permGranted('fine_location')
-                          ? 'GNSS Ready'
-                          : 'Permission Needed',
-                    ),
-                    _ReadinessRow(
-                      label: 'Owner Emergency Recovery',
-                      ok: status.emergencyPinConfigured,
-                      detail: status.emergencyPinConfigured ? 'PIN & Codes Set' : 'Configure PIN',
+                    const SizedBox(height: 8),
+                    const Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _SensorChip(icon: Icons.location_on_outlined, label: 'GPS Location'),
+                        _SensorChip(icon: Icons.volume_up_outlined, label: 'Max Alarm & Vibration'),
+                        _SensorChip(icon: Icons.phonelink_lock_rounded, label: 'Screen & Button Lock'),
+                        _SensorChip(icon: Icons.cloud_upload_outlined, label: 'Recovery Data Sync'),
+                      ],
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: DmsSpacing.md),
 
-              // Primary Glowing Pill CTA
-              if (status.protectionMode == ProtectionMode.lostMode)
-                DmsGlowButton(
-                  label: 'Authorized Owner Recovery',
-                  icon: Icons.lock_open_rounded,
-                  colors: const [Color(0xFFB91C1C), Color(0xFFDC2626), Color(0xFFEF4444)],
-                  onPressed: () => context.push('/recovery'),
-                )
-              else
-                DmsGlowButton(
-                  label: status.smsCredentialsConfigured
-                      ? 'Configure SMS & Custom Key'
-                      : 'Arm Protection Setup',
-                  icon: Icons.play_arrow_rounded,
-                  onPressed: () => context.push(
-                    status.smsCredentialsConfigured ? '/sms' : '/setup',
-                  ),
+              // 3. ACTIVATION CHANNELS & TEMPORARY DEACTIVATION CONTROLS
+              DmsSectionCard(
+                title: 'Activation Channels & Controls',
+                accentColor: armed ? DmsColors.alertRed : DmsColors.neonEmerald,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // Quick Mode Selector: SMS Only vs SMS + Notifications
+                    Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('SMS Only')),
+                            selected: smsOnly,
+                            onSelected: (_) => _updateChannels(
+                              context,
+                              ref,
+                              sms: true,
+                              whatsapp: false,
+                              email: false,
+                              other: false,
+                              summary: 'Mode set to SMS Only — WhatsApp & Email listeners disabled.',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(child: Text('SMS + Notifications')),
+                            selected: !smsOnly,
+                            onSelected: (_) => _updateChannels(
+                              context,
+                              ref,
+                              sms: true,
+                              whatsapp: true,
+                              email: true,
+                              other: true,
+                              summary: 'Mode set to SMS + WhatsApp + Email notifications.',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('SMS Trigger Listener'),
+                      subtitle: const Text('Offline primary trigger via SMS text'),
+                      value: status.smsTriggerEnabled,
+                      onChanged: (v) => _updateChannels(
+                        context,
+                        ref,
+                        sms: v,
+                        whatsapp: status.whatsappTriggerEnabled,
+                        email: status.emailTriggerEnabled,
+                        other: status.otherNotificationsEnabled,
+                        summary: v ? 'SMS trigger enabled.' : 'SMS trigger disabled.',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('WhatsApp Notifications'),
+                      subtitle: const Text('Allow triggering from WhatsApp messages'),
+                      value: status.whatsappTriggerEnabled,
+                      onChanged: (v) => _updateChannels(
+                        context,
+                        ref,
+                        sms: status.smsTriggerEnabled,
+                        whatsapp: v,
+                        email: status.emailTriggerEnabled,
+                        other: status.otherNotificationsEnabled,
+                        summary: v
+                            ? 'WhatsApp trigger enabled.'
+                            : 'WhatsApp notifications deactivated.',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Email Notifications'),
+                      subtitle: const Text('Allow triggering from Gmail / Email alerts'),
+                      value: status.emailTriggerEnabled,
+                      onChanged: (v) => _updateChannels(
+                        context,
+                        ref,
+                        sms: status.smsTriggerEnabled,
+                        whatsapp: status.whatsappTriggerEnabled,
+                        email: v,
+                        other: status.otherNotificationsEnabled,
+                        summary: v
+                            ? 'Email trigger enabled.'
+                            : 'Email notifications deactivated.',
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Protection Active (Arm / Temporary Pause)'),
+                      subtitle: Text(
+                        armed
+                            ? 'Active — waiting for trigger code'
+                            : 'Temporarily deactivated',
+                      ),
+                      value: armed,
+                      activeColor: DmsColors.alertRed,
+                      onChanged: (_) => _toggleArm(context, ref, armed, isSubscribed),
+                    ),
+                  ],
                 ),
+              ),
               const SizedBox(height: DmsSpacing.md),
 
-              // Quick Actions Frosted Grid
+              // 4. Essential Quick Actions (Clean, zero clutter)
               DmsSectionCard(
-                title: 'Quick Actions',
+                title: 'Quick Setup & Controls',
                 child: Wrap(
                   spacing: DmsSpacing.sm,
                   runSpacing: DmsSpacing.sm,
                   children: [
                     _QuickActionBtn(
-                      icon: Icons.sms_outlined,
-                      label: 'Custom SMS Key',
+                      icon: Icons.key_rounded,
+                      label: 'Secret Code',
                       onTap: () => context.push('/sms'),
                     ),
                     _QuickActionBtn(
-                      icon: Icons.visibility_outlined,
-                      label: 'Preview Alert UI',
-                      onTap: () => context.push('/lost-mode-preview'),
+                      icon: Icons.security_rounded,
+                      label: 'Permissions',
+                      onTap: () => context.push('/permissions'),
                     ),
                     _QuickActionBtn(
-                      icon: Icons.fact_check_outlined,
-                      label: 'Test Protection',
-                      onTap: () => context.push('/diagnostics'),
-                    ),
-                    _QuickActionBtn(
-                      icon: Icons.volume_up_outlined,
-                      label: 'Test Alarm',
+                      icon: Icons.volume_up_rounded,
+                      label: 'Alarm & Voice',
                       onTap: () => context.go('/alarm'),
                     ),
                     _QuickActionBtn(
-                      icon: Icons.location_searching,
-                      label: 'View Location',
-                      onTap: () => context.go('/locate'),
-                    ),
-                    _QuickActionBtn(
-                      icon: Icons.history_rounded,
-                      label: 'Security Logs',
-                      onTap: () => context.push('/activity'),
+                      icon: Icons.payments_rounded,
+                      label: 'Subscription',
+                      onTap: () => context.push('/auth/account'),
                     ),
                   ],
                 ),
-              ),
-              const SizedBox(height: DmsSpacing.md),
-
-              // Device Information Glass Card
-              DmsSectionCard(
-                title: 'Device Telemetry',
-                child: Column(
-                  children: [
-                    _InfoRow(
-                      label: 'Battery',
-                      value: status.batteryPercent >= 0
-                          ? '${status.batteryPercent}%${status.isCharging ? ' (Charging)' : ''}'
-                          : 'Unavailable',
-                    ),
-                    _InfoRow(
-                      label: 'Device Model',
-                      value: '${status.manufacturer} ${status.model}',
-                    ),
-                    _InfoRow(
-                      label: 'Android Version',
-                      value: 'Android ${status.androidVersion}',
-                    ),
-                    _InfoRow(
-                      label: 'Network Status',
-                      value: status.connectivityLabel,
-                    ),
-                    _InfoRow(
-                      label: 'Last Protection Test',
-                      value: lastTestLabel,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: DmsSpacing.md),
-
-              // Recent Activity
-              DmsSectionCard(
-                title: 'Recent Security Logs',
-                trailing: TextButton(
-                  onPressed: () => context.push('/activity'),
-                  child: const Text('View All'),
-                ),
-                child: state.events.isEmpty
-                    ? Text(
-                        'No security events recorded yet. Configure your custom DMS key or run a safe test to verify logging.',
-                        style: theme.textTheme.bodySmall,
-                      )
-                    : Column(
-                        children: state.events.take(5).map((evt) {
-                          final ts = DateFormat.MMMd().add_Hm().format(
-                            DateTime.fromMillisecondsSinceEpoch(evt.timestampMs),
-                          );
-                          final isErr = evt.result.contains('FAIL') ||
-                              evt.result.contains('REJECT') ||
-                              evt.result.contains('DENIED');
-                          final dotColor = isErr
-                              ? DmsColors.alertRed
-                              : (evt.result.contains('DEMO')
-                                  ? DmsColors.warningAmber
-                                  : DmsColors.neonEmerald);
-
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            dense: true,
-                            leading: Container(
-                              width: 28,
-                              height: 28,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: dotColor.withValues(alpha: 0.2),
-                                border: Border.all(color: dotColor.withValues(alpha: 0.7)),
-                              ),
-                              child: Icon(
-                                isErr ? Icons.close_rounded : Icons.check_rounded,
-                                size: 16,
-                                color: dotColor,
-                              ),
-                            ),
-                            title: Text(
-                              '${evt.category} (${evt.result})',
-                              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-                            ),
-                            subtitle: Text(
-                              evt.details,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            trailing: Text(ts, style: theme.textTheme.bodySmall),
-                          );
-                        }).toList(),
-                      ),
               ),
             ],
           ),
@@ -357,87 +430,174 @@ class HomeDashboardScreen extends ConsumerWidget {
   }
 }
 
-class _HeroShieldOrb extends StatelessWidget {
-  const _HeroShieldOrb({required this.color});
+/// Big Interactive Arm/Disarm Flip Button:
+/// - RED when Armed
+/// - GREEN when Disarmed
+class _BigArmFlipButton extends StatelessWidget {
+  const _BigArmFlipButton({
+    required this.armed,
+    required this.inLostMode,
+    required this.isSubscribed,
+    required this.onTap,
+  });
 
-  final Color color;
+  final bool armed;
+  final bool inLostMode;
+  final bool isSubscribed;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    // Clean, frame-free Mulika Mwizi emblem with subtle ambient glow (no circular outer border)
-    return Container(
-      width: 176,
-      height: 176,
+    final primaryColor = armed ? const Color(0xFFDC2626) : const Color(0xFF16A34A);
+    final accentColor = armed ? const Color(0xFFEF4444) : const Color(0xFF22C55E);
+    final darkShade = armed ? const Color(0xFF7F1D1D) : const Color(0xFF14532D);
+
+    final title = inLostMode
+        ? 'ALERT MODE ACTIVE'
+        : (armed ? 'ARMED' : 'DISARMED');
+    final subtitle = inLostMode
+        ? 'Tap to open Owner Recovery'
+        : (armed
+            ? 'Tap to temporarily deactivate protection'
+            : (isSubscribed
+                ? 'Tap to ARM Mulika Mwizi'
+                : 'Subscription required to arm'));
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
       decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(24),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [darkShade, primaryColor, accentColor],
+        ),
+        border: Border.all(
+          color: Colors.white.withValues(alpha: 0.35),
+          width: 1.5,
+        ),
         boxShadow: [
           BoxShadow(
-            color: color.withValues(alpha: 0.30),
-            blurRadius: 38,
+            color: accentColor.withValues(alpha: 0.45),
+            blurRadius: 28,
             spreadRadius: 2,
-          ),
-          BoxShadow(
-            color: DmsColors.securityBlue.withValues(alpha: 0.25),
-            blurRadius: 46,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
-      child: Image.asset(
-        'assets/branding/logo.png',
-        width: 176,
-        height: 176,
-        fit: BoxFit.contain,
-        filterQuality: FilterQuality.high,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 26, horizontal: 20),
+            child: Column(
+              children: [
+                Container(
+                  width: 72,
+                  height: 72,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.white.withValues(alpha: 0.18),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.55),
+                      width: 2,
+                    ),
+                  ),
+                  child: Icon(
+                    armed ? Icons.shield_rounded : Icons.power_settings_new_rounded,
+                    color: Colors.white,
+                    size: 40,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 26,
+                    fontWeight: FontWeight.w900,
+                    color: Colors.white,
+                    letterSpacing: 1.6,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  subtitle,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white.withValues(alpha: 0.92),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                // Visual Flip Switch Track
+                Container(
+                  width: 96,
+                  height: 34,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: Colors.black.withValues(alpha: 0.28),
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.35)),
+                  ),
+                  child: AnimatedAlign(
+                    duration: const Duration(milliseconds: 220),
+                    alignment: armed ? Alignment.centerRight : Alignment.centerLeft,
+                    child: Container(
+                      width: 44,
+                      height: 26,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(999),
+                        color: Colors.white,
+                      ),
+                      child: Center(
+                        child: Text(
+                          armed ? 'ON' : 'OFF',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w900,
+                            color: primaryColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
 }
 
-class _ReadinessRow extends StatelessWidget {
-  const _ReadinessRow({
-    required this.label,
-    required this.ok,
-    required this.detail,
-  });
+class _SensorChip extends StatelessWidget {
+  const _SensorChip({required this.icon, required this.label});
 
+  final IconData icon;
   final String label;
-  final bool ok;
-  final String detail;
 
   @override
   Widget build(BuildContext context) {
-    final c = ok ? DmsColors.neonEmerald : DmsColors.warningAmber;
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 6),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        color: const Color(0x660F2447),
+        border: Border.all(color: DmsColors.neonCyan.withValues(alpha: 0.3)),
+      ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 22,
-            height: 22,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: c.withValues(alpha: 0.2),
-              border: Border.all(color: c.withValues(alpha: 0.7)),
-            ),
-            child: Icon(
-              ok ? Icons.check_rounded : Icons.priority_high_rounded,
-              size: 14,
-              color: c,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(label, style: Theme.of(context).textTheme.bodyMedium),
-          ),
-          Flexible(
-            child: Text(
-              detail,
-              textAlign: TextAlign.end,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: ok ? DmsColors.neonCyan : DmsColors.warningAmber,
-              ),
-            ),
+          Icon(icon, size: 15, color: DmsColors.neonCyan),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -464,7 +624,10 @@ class _QuickActionBtn extends StatelessWidget {
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 12),
         ),
-        onPressed: onTap,
+        onPressed: () {
+          HapticFeedback.selectionClick();
+          onTap();
+        },
         icon: Icon(icon, size: 17, color: DmsColors.neonCyan),
         label: Text(
           label,
@@ -472,37 +635,6 @@ class _QuickActionBtn extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 13),
         ),
-      ),
-    );
-  }
-}
-
-class _InfoRow extends StatelessWidget {
-  const _InfoRow({required this.label, required this.value});
-
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
       ),
     );
   }

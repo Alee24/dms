@@ -436,11 +436,69 @@ class ProtectionStateStore(context: Context) {
         )
     }
 
+    fun isProtectionArmed(): Boolean {
+        return directBootPrefs.getBoolean(KEY_PROTECTION_ARMED, false)
+    }
+
+    fun setProtectionArmed(armed: Boolean) {
+        directBootPrefs.edit().putBoolean(KEY_PROTECTION_ARMED, armed).commit()
+        if (isUserUnlocked()) {
+            encryptedPrefs.edit().putBoolean(KEY_PROTECTION_ARMED, armed).commit()
+            appendSecurityEvent(
+                category = "PROTECTION_ARM_STATE",
+                result = if (armed) "ARMED" else "DISARMED",
+                details = if (armed) {
+                    "Protection armed by owner. Lightweight SMS/notification code listener active."
+                } else {
+                    "Protection temporarily deactivated by owner."
+                }
+            )
+        }
+    }
+
+    fun isSmsTriggerEnabled(): Boolean =
+        directBootPrefs.getBoolean(KEY_TRIGGER_SMS, true)
+
+    fun isWhatsappTriggerEnabled(): Boolean =
+        directBootPrefs.getBoolean(KEY_TRIGGER_WHATSAPP, true)
+
+    fun isEmailTriggerEnabled(): Boolean =
+        directBootPrefs.getBoolean(KEY_TRIGGER_EMAIL, true)
+
+    fun isOtherNotificationsTriggerEnabled(): Boolean =
+        directBootPrefs.getBoolean(KEY_TRIGGER_OTHER_NOTIF, true)
+
+    fun setTriggerChannelPreferences(
+        smsEnabled: Boolean,
+        whatsappEnabled: Boolean,
+        emailEnabled: Boolean,
+        otherNotifEnabled: Boolean
+    ) {
+        directBootPrefs.edit()
+            .putBoolean(KEY_TRIGGER_SMS, smsEnabled)
+            .putBoolean(KEY_TRIGGER_WHATSAPP, whatsappEnabled)
+            .putBoolean(KEY_TRIGGER_EMAIL, emailEnabled)
+            .putBoolean(KEY_TRIGGER_OTHER_NOTIF, otherNotifEnabled)
+            .commit()
+        if (isUserUnlocked()) {
+            appendSecurityEvent(
+                category = "TRIGGER_CHANNELS_UPDATED",
+                result = "SAVED",
+                details = "Channels updated: SMS=$smsEnabled, WhatsApp=$whatsappEnabled, Email=$emailEnabled, Other=$otherNotifEnabled."
+            )
+        }
+    }
+
     companion object {
         private const val ENC_PREFS_NAME = "dms_state_encrypted_store"
         private const val DIRECT_BOOT_PREFS = "dms_direct_boot_mirror"
         private const val KEY_DIRECT_BOOT_LOST_MODE = "direct_boot_lost_mode"
         private const val KEY_DIRECT_BOOT_DEMO_MODE = "direct_boot_demo_mode"
+        private const val KEY_PROTECTION_ARMED = "protection_armed"
+        private const val KEY_TRIGGER_SMS = "trigger_sms_enabled"
+        private const val KEY_TRIGGER_WHATSAPP = "trigger_whatsapp_enabled"
+        private const val KEY_TRIGGER_EMAIL = "trigger_email_enabled"
+        private const val KEY_TRIGGER_OTHER_NOTIF = "trigger_other_notif_enabled"
         private const val KEY_DIRECT_BOOT_ALARM_JSON = "direct_boot_alarm_json"
         private const val KEY_DIRECT_BOOT_LAST_SHUTDOWN_MS = "direct_boot_last_shutdown_ms"
         private const val KEY_DIRECT_BOOT_DEACTIVATED_PENDING = "direct_boot_deactivated_pending"

@@ -110,6 +110,11 @@ class DeviceStatusSnapshot {
     this.setupCompleted = false,
     this.customKeyConfigured = false,
     this.notificationListenerEnabled = false,
+    this.protectionArmed = false,
+    this.smsTriggerEnabled = true,
+    this.whatsappTriggerEnabled = true,
+    this.emailTriggerEnabled = true,
+    this.otherNotificationsEnabled = true,
   });
 
   final String appDeviceId;
@@ -141,6 +146,11 @@ class DeviceStatusSnapshot {
   final bool setupCompleted;
   final bool customKeyConfigured;
   final bool notificationListenerEnabled;
+  final bool protectionArmed;
+  final bool smsTriggerEnabled;
+  final bool whatsappTriggerEnabled;
+  final bool emailTriggerEnabled;
+  final bool otherNotificationsEnabled;
 
   factory DeviceStatusSnapshot.empty() => const DeviceStatusSnapshot(
         appDeviceId: 'initializing...',
@@ -201,6 +211,11 @@ class DeviceStatusSnapshot {
       setupCompleted: setupCompleted,
       customKeyConfigured: customKeyConfigured,
       notificationListenerEnabled: notificationListenerEnabled,
+      protectionArmed: protectionArmed,
+      smsTriggerEnabled: smsTriggerEnabled,
+      whatsappTriggerEnabled: whatsappTriggerEnabled,
+      emailTriggerEnabled: emailTriggerEnabled,
+      otherNotificationsEnabled: otherNotificationsEnabled,
     );
   }
 }

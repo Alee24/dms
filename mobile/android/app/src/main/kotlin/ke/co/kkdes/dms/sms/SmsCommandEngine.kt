@@ -70,6 +70,29 @@ class SmsCommandEngine(context: Context) {
             is VerificationResult.Valid -> {
                 when (verification.action) {
                     "ACTIVATE" -> {
+                        if (source == "SMS" && !stateStore.isSmsTriggerEnabled()) {
+                            return SmsExecutionOutcome(
+                                matchedDmsProtocol = true,
+                                accepted = false,
+                                action = "ACTIVATE",
+                                reasonCode = "CHANNEL_DISABLED",
+                                message = "SMS trigger channel is disabled by owner."
+                            )
+                        }
+                        if (source != "MANUAL_TEST" && !stateStore.isProtectionArmed()) {
+                            stateStore.appendSecurityEvent(
+                                category = "TRIGGER_IGNORED",
+                                result = "DISARMED",
+                                details = "[$source] Activation command ignored because Mulika Mwizi is currently disarmed."
+                            )
+                            return SmsExecutionOutcome(
+                                matchedDmsProtocol = true,
+                                accepted = false,
+                                action = "ACTIVATE",
+                                reasonCode = "PROTECTION_DISARMED",
+                                message = "Mulika Mwizi is currently disarmed. Arm the app to enable trigger activation."
+                            )
+                        }
                         stateStore.appendSecurityEvent(
                             category = "ACTIVATE_COMMAND_VALID",
                             result = "ACCEPTED",

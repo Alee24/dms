@@ -6,11 +6,12 @@ import 'package:go_router/go_router.dart';
 import '../../../core/constants/app_branding.dart';
 import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
-import '../../../shared/providers/dms_providers.dart';
+import '../../authentication/data/future_auth_repository.dart';
 
 /// Animated Mulika Mwizi Launching Screen.
-/// Plays pulsing radar rings, logo scale/glow entrance, holographic scan beam,
-/// and animated initialization progress bar before transitioning to Setup (first launch) or Home.
+/// Displays the transparent-background emblem inside pulsing radar rings,
+/// then routes unauthenticated users straight to Login (/auth/login) or
+/// signed-in users directly to the Home Dashboard (/home).
 class LaunchSplashScreen extends ConsumerStatefulWidget {
   const LaunchSplashScreen({super.key});
 
@@ -22,7 +23,6 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
     with TickerProviderStateMixin {
   late final AnimationController _introCtrl;
   late final AnimationController _pulseCtrl;
-  late final AnimationController _scanCtrl;
   late final AnimationController _progressCtrl;
 
   late final Animation<double> _logoScale;
@@ -37,22 +37,18 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
 
     _introCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 950),
+      duration: const Duration(milliseconds: 900),
     );
     _pulseCtrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1800),
     )..repeat();
-    _scanCtrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1350),
-    )..repeat(reverse: true);
     _progressCtrl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 2200),
+      duration: const Duration(milliseconds: 2000),
     );
 
-    _logoScale = Tween<double>(begin: 0.72, end: 1.0).animate(
+    _logoScale = Tween<double>(begin: 0.74, end: 1.0).animate(
       CurvedAnimation(parent: _introCtrl, curve: Curves.easeOutBack),
     );
     _logoFade = Tween<double>(begin: 0.0, end: 1.0).animate(
@@ -71,11 +67,20 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
     _introCtrl.forward();
     _progressCtrl.forward();
 
-    _navTimer = Timer(const Duration(milliseconds: 2450), () {
-      if (!mounted) return;
-      final setupDone = ref.read(dmsControllerProvider).status.setupCompleted;
-      context.go(setupDone ? '/home' : '/setup');
-    });
+    _navTimer = Timer(const Duration(milliseconds: 2200), _finishSplash);
+  }
+
+  Future<void> _finishSplash() async {
+    if (!mounted) return;
+    final repo = ref.read(mulikaAccountRepositoryProvider);
+    final token = await repo.getToken();
+    if (!mounted) return;
+    if (token == null || token.isEmpty) {
+      context.go('/auth/login');
+    } else {
+      ref.read(mulikaAccountStateProvider.notifier).refresh();
+      context.go('/home');
+    }
   }
 
   @override
@@ -83,15 +88,14 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
     _navTimer?.cancel();
     _introCtrl.dispose();
     _pulseCtrl.dispose();
-    _scanCtrl.dispose();
     _progressCtrl.dispose();
     super.dispose();
   }
 
   String _phaseLabel(double progress) {
-    if (progress < 0.36) return 'Initializing Mulika Mwizi Shield...';
-    if (progress < 0.74) return 'Arming Offline SMS & Notification Engine...';
-    return 'Protection Systems Ready';
+    if (progress < 0.40) return 'Starting Mulika Mwizi...';
+    if (progress < 0.78) return 'Checking Command Listener...';
+    return 'Ready';
   }
 
   @override
@@ -103,7 +107,7 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
           child: Column(
             children: [
               const Spacer(),
-              // Animated pulsing radar + glowing Mulika Mwizi artwork + sweeping scan line
+              // Clean transparent Mulika Mwizi emblem floating inside pulsing radar rings (no black box)
               SizedBox(
                 width: 280,
                 height: 280,
@@ -136,81 +140,19 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
                       opacity: _logoFade,
                       child: ScaleTransition(
                         scale: _logoScale,
-                        child: Container(
-                          width: 224,
-                          height: 224,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(36),
-                            boxShadow: [
-                              BoxShadow(
-                                color: DmsColors.securityBlue.withValues(alpha: 0.45),
-                                blurRadius: 36,
-                                spreadRadius: 4,
-                              ),
-                              BoxShadow(
-                                color: DmsColors.alertRed.withValues(alpha: 0.25),
-                                blurRadius: 28,
-                              ),
-                            ],
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(36),
-                            child: Stack(
-                              fit: StackFit.expand,
-                              children: [
-                                Image.asset(
-                                  'assets/branding/splash_logo.png',
-                                  fit: BoxFit.cover,
-                                  filterQuality: FilterQuality.high,
-                                ),
-                                // Sweeping cyan holographic scan beam
-                                AnimatedBuilder(
-                                  animation: _scanCtrl,
-                                  builder: (_, __) {
-                                    return Align(
-                                      alignment: Alignment(0, -1.0 + (_scanCtrl.value * 2.0)),
-                                      child: Container(
-                                        height: 3,
-                                        decoration: BoxDecoration(
-                                          gradient: LinearGradient(
-                                            colors: [
-                                              Colors.transparent,
-                                              DmsColors.neonCyan.withValues(alpha: 0.85),
-                                              Colors.transparent,
-                                            ],
-                                          ),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: DmsColors.neonCyan.withValues(alpha: 0.7),
-                                              blurRadius: 12,
-                                              spreadRadius: 2,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                                // Subtle glass rim highlight
-                                Container(
-                                  decoration: BoxDecoration(
-                                    borderRadius: BorderRadius.circular(36),
-                                    border: Border.all(
-                                      color: DmsColors.neonCyan.withValues(alpha: 0.45),
-                                      width: 1.6,
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+                        child: Image.asset(
+                          'assets/branding/splash_logo.png',
+                          width: 220,
+                          height: 220,
+                          fit: BoxFit.contain,
+                          filterQuality: FilterQuality.high,
                         ),
                       ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 24),
               FadeTransition(
                 opacity: _textFade,
                 child: const Column(
@@ -234,19 +176,10 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
                         letterSpacing: 2.2,
                       ),
                     ),
-                    SizedBox(height: 8),
-                    Text(
-                      AppBranding.tagline,
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: DmsColors.slateGrey,
-                      ),
-                    ),
                   ],
                 ),
               ),
               const Spacer(),
-              // Frosted Glass Initialization Progress Panel
               AnimatedBuilder(
                 animation: _progressCtrl,
                 builder: (_, __) {
@@ -308,7 +241,7 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
                   );
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
               const Text(
                 AppBranding.developer,
                 style: TextStyle(fontSize: 11, color: DmsColors.slateGrey),

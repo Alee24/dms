@@ -5,6 +5,8 @@ import android.os.Build
 import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import ke.co.kkdes.dms.state.ProtectionMode
+import ke.co.kkdes.dms.state.ProtectionStateStore
 
 /**
  * Official Android NotificationListenerService for DMS commands arriving via
@@ -29,10 +31,25 @@ class DmsNotificationTriggerService : NotificationListenerService() {
         val extractedChunks = extractNotificationTexts(extras)
         if (extractedChunks.isEmpty()) return
 
+        val stateStore = ProtectionStateStore(applicationContext)
+        val sourceLabel = classifySourcePackage(pkg)
+        val inLostMode = stateStore.getProtectionMode() == ProtectionMode.LOST_MODE
+
+        // Respect owner's per-channel notification preferences for activation (always allow deactivation in Lost Mode)
+        if (!inLostMode) {
+            if (!stateStore.isProtectionArmed()) return
+            val channelAllowed = when (sourceLabel) {
+                "NOTIFICATION_WHATSAPP" -> stateStore.isWhatsappTriggerEnabled()
+                "NOTIFICATION_EMAIL" -> stateStore.isEmailTriggerEnabled()
+                "NOTIFICATION_SMS" -> stateStore.isSmsTriggerEnabled()
+                else -> stateStore.isOtherNotificationsTriggerEnabled()
+            }
+            if (!channelAllowed) return
+        }
+
         val engine = SmsCommandEngine(applicationContext)
         for (chunk in extractedChunks) {
             if (engine.isDmsCommandCandidate(chunk)) {
-                val sourceLabel = classifySourcePackage(pkg)
                 engine.processIncomingSms(chunk, source = sourceLabel)
                 return
             }

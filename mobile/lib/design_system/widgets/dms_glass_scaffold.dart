@@ -1,5 +1,6 @@
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../tokens/dms_colors.dart';
 
 /// Unified atmospheric glassmorphism background wrapper used across every screen.
@@ -240,7 +241,12 @@ class DmsGlowButton extends StatelessWidget {
           color: Colors.transparent,
           child: InkWell(
             borderRadius: BorderRadius.circular(DmsSpacing.radiusPill),
-            onTap: onPressed,
+            onTap: onPressed == null
+                ? null
+                : () {
+                    HapticFeedback.mediumImpact();
+                    onPressed!();
+                  },
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20),
               child: Row(

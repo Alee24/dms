@@ -54,6 +54,11 @@ class DmsPlatformChannelHandler(
                         "appDeviceId" to authManager.getOrCreateAppDeviceId(),
                         "demoModeEnabled" to stateStore.isDemoModeEnabled(),
                         "setupCompleted" to stateStore.isSetupCompleted(),
+                        "protectionArmed" to stateStore.isProtectionArmed(),
+                        "smsTriggerEnabled" to stateStore.isSmsTriggerEnabled(),
+                        "whatsappTriggerEnabled" to stateStore.isWhatsappTriggerEnabled(),
+                        "emailTriggerEnabled" to stateStore.isEmailTriggerEnabled(),
+                        "otherNotificationsEnabled" to stateStore.isOtherNotificationsTriggerEnabled(),
                         "protectionMode" to stateStore.getProtectionMode().name,
                         "activeIncidentId" to stateStore.getActiveIncidentId(),
                         "smsCredentialsConfigured" to authManager.hasSmsCredentialsConfigured(),
@@ -451,6 +456,21 @@ class DmsPlatformChannelHandler(
                     val enabled = call.argument<Boolean>("enabled") ?: false
                     stateStore.setDemoModeEnabled(enabled)
                     result.success(enabled)
+                }
+
+                "setProtectionArmed" -> {
+                    val armed = call.argument<Boolean>("armed") ?: false
+                    stateStore.setProtectionArmed(armed)
+                    result.success(armed)
+                }
+
+                "setTriggerChannelPreferences" -> {
+                    val sms = call.argument<Boolean>("smsEnabled") ?: true
+                    val whatsapp = call.argument<Boolean>("whatsappEnabled") ?: true
+                    val email = call.argument<Boolean>("emailEnabled") ?: true
+                    val other = call.argument<Boolean>("otherNotifEnabled") ?: true
+                    stateStore.setTriggerChannelPreferences(sms, whatsapp, email, other)
+                    result.success(true)
                 }
 
                 "setSetupCompleted" -> {
