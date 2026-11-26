@@ -1,9 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { encryptSensitiveField } from '../../common/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   SyncIncidentDto,
   SyncLocationsBatchDto,
+  SyncSecurityEventsBatchDto,
   SyncStatusDto,
 } from './sync.dto';
 
@@ -88,11 +90,15 @@ export class SyncService {
         provider: item.provider ?? 'gnss',
         batteryPercent: item.batteryPercent ?? null,
         connectivityStatus: item.connectivityStatus ?? null,
+        encryptedCoords: encryptSensitiveField(
+          JSON.stringify({ lat: item.latitude, lng: item.longitude }),
+        ),
         recordedAt: new Date(item.recordedAt),
       });
     }
 
     const now = new Date();
+    const t0 = Date.now();
     await this.prisma.$transaction(async (tx) => {
       if (toInsert.length > 0) {
         await tx.locationRecord.createMany({
@@ -109,6 +115,7 @@ export class SyncService {
           acceptedCount: acceptedRecordIds.length,
           duplicateCount: duplicateRecordIds.length,
           rejectedCount: 0,
+          latencyMs: Math.max(1, Date.now() - t0),
           status: 'ACCEPTED',
         },
       });
@@ -165,7 +172,13 @@ export class SyncService {
 
       await tx.device.update({
         where: { id: deviceDbId },
-        data: { lastSyncAt: now },
+        data: {
+          lastSyncAt: now,
+          ...(dto.appVersion ? { appVersion: dto.appVersion } : {}),
+          ...(dto.capabilityReport
+            ? { capabilityReport: dto.capabilityReport as Prisma.InputJsonValue }
+            : {}),
+        },
       });
 
       return rec;
@@ -218,6 +231,95 @@ export class SyncService {
       incidentId: incident.id,
       clientIncidentId: incident.clientIncidentId,
       status: incident.status,
+      acknowledgedAt: now.toISOString(),
+    };
+  }
+
+  async ingestSecurityEventsBatch(
+    deviceDbId: string,
+    dto: SyncSecurityEventsBatchDto,
+  ) {
+    const t0 = Date.now();
+    const existingBatch = await this.prisma.synchronizationLog.findUnique({
+      where: {
+        deviceId_batchId: { deviceId: deviceDbId, batchId: dto.batchId },
+      },
+    });
+    if (existingBatch) {
+      return {
+        batchId: dto.batchId,
+        idempotentReplay: true,
+        acceptedEventIds: [],
+        duplicateEventIds: dto.events.map((e) => e.clientEventId),
+        acknowledgedAt: existingBatch.createdAt.toISOString(),
+      };
+    }
+
+    const existing = await this.prisma.deviceSecurityEvent.findMany({
+      where: {
+        deviceId: deviceDbId,
+        clientEventId: { in: dto.events.map((e) => e.clientEventId) },
+      },
+      select: { clientEventId: true },
+    });
+    const existingSet = new Set(existing.map((e) => e.clientEventId));
+    const acceptedEventIds: string[] = [];
+    const duplicateEventIds: string[] = [];
+    const toInsert: Prisma.DeviceSecurityEventCreateManyInput[] = [];
+
+    for (const ev of dto.events) {
+      if (existingSet.has(ev.clientEventId)) {
+        duplicateEventIds.push(ev.clientEventId);
+        continue;
+      }
+      existingSet.add(ev.clientEventId);
+      acceptedEventIds.push(ev.clientEventId);
+      // Redact any accidental SMS command secret or DMS1 payload before storage
+      const sanitizedDetails = ev.details
+        .replace(/DMS1\s+(ACTIVATE|DEACTIVATE)\s+\S+\s+\S+\s+\S+/gi, 'DMS1 $1 [REDACTED]')
+        .replace(/(?:DMS|MULIKA)\s+(ACTIVATE|DEACTIVATE)\s+\S+/gi, 'DMS $1 [REDACTED]');
+      toInsert.push({
+        deviceId: deviceDbId,
+        clientEventId: ev.clientEventId,
+        category: ev.category,
+        outcome: ev.outcome,
+        details: sanitizedDetails.slice(0, 500),
+        incidentRef: ev.incidentRef ?? null,
+        recordedAt: new Date(ev.recordedAt),
+      });
+    }
+
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (toInsert.length > 0) {
+        await tx.deviceSecurityEvent.createMany({
+          data: toInsert,
+          skipDuplicates: true,
+        });
+      }
+      await tx.synchronizationLog.create({
+        data: {
+          deviceId: deviceDbId,
+          batchId: dto.batchId,
+          recordType: 'SECURITY_EVENTS',
+          acceptedCount: acceptedEventIds.length,
+          duplicateCount: duplicateEventIds.length,
+          rejectedCount: 0,
+          latencyMs: Math.max(1, Date.now() - t0),
+          status: 'ACCEPTED',
+        },
+      });
+      await tx.device.update({
+        where: { id: deviceDbId },
+        data: { lastSyncAt: now },
+      });
+    });
+
+    return {
+      batchId: dto.batchId,
+      idempotentReplay: false,
+      acceptedEventIds,
+      duplicateEventIds,
       acknowledgedAt: now.toISOString(),
     };
   }

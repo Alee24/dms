@@ -11,6 +11,7 @@ import {
   LicenseStatus,
   PaymentMethod,
   PaymentStatus,
+  StaffRole,
   User,
   UserRole,
 } from '@prisma/client';
@@ -66,6 +67,7 @@ export class AdminService implements OnModuleInit {
             phoneNumber: phoneTaken ? null : adminPhone,
             countryCode: 'KE',
             role: UserRole.ADMIN,
+            staffRole: StaffRole.SUPER_ADMIN,
             passwordHash: hashSecret(adminPassword, salt),
             salt,
             licenseStatus: LicenseStatus.PAID_LIFETIME,

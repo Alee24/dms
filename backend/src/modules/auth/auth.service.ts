@@ -1,17 +1,23 @@
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-import { ActorType, LicenseStatus, User, UserRole } from '@prisma/client';
+import { ActorType, LicenseStatus, StaffRole, User, UserRole } from '@prisma/client';
 import {
+  buildTotpUri,
+  decryptSensitiveField,
+  encryptSensitiveField,
   generateRecoveryCredential,
   generateSalt,
   generateSecureToken,
+  generateTotpSecret,
   hashSecret,
   sha256Hex,
   verifySecret,
+  verifyTotpCode,
 } from '../../common/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
@@ -69,6 +75,8 @@ export function serializeUser(user: User) {
     phoneNumber: user.phoneNumber,
     countryCode: user.countryCode,
     role: user.role,
+    staffRole: user.role === UserRole.ADMIN ? (user.staffRole ?? StaffRole.SUPER_ADMIN) : null,
+    mfaEnabled: user.mfaEnabled,
     licenseStatus: effectiveStatus,
     hasActiveLicense: isLicenseCurrentlyActive(user),
     trialRequestedAt: user.trialRequestedAt,
@@ -176,6 +184,19 @@ export class AuthService {
       throw new ForbiddenException(
         'Your account has been suspended. Please contact support.',
       );
+    }
+
+    if (user.mfaEnabled && user.mfaSecretEnc) {
+      if (!dto.totpCode || !dto.totpCode.trim()) {
+        return {
+          mfaRequired: true,
+          message: 'Enter the 6-digit code from your authenticator app.',
+        };
+      }
+      const secret = decryptSensitiveField(user.mfaSecretEnc);
+      if (!verifyTotpCode(secret, dto.totpCode)) {
+        throw new UnauthorizedException('Invalid multifactor authentication code.');
+      }
     }
 
     // Auto-expire finished trials cleanly
@@ -432,5 +453,95 @@ export class AuthService {
     });
 
     return { rawToken, expiresAt };
+  }
+
+  async setupMfa(user: User) {
+    const secret = generateTotpSecret();
+    const enc = encryptSensitiveField(secret);
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { mfaSecretEnc: enc },
+    });
+    return {
+      secret,
+      otpauthUri: buildTotpUri(user.email, secret, 'Mulika Mwizi'),
+    };
+  }
+
+  async enableMfa(user: User, code: string) {
+    const fresh = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (!fresh.mfaSecretEnc) {
+      throw new BadRequestException('Run MFA setup first before verifying.');
+    }
+    const secret = decryptSensitiveField(fresh.mfaSecretEnc);
+    if (!verifyTotpCode(secret, code)) {
+      throw new BadRequestException('Invalid 6-digit authenticator code.');
+    }
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { mfaEnabled: true },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: user.role === UserRole.ADMIN ? ActorType.ADMIN : ActorType.USER,
+        actorId: user.id,
+        action: 'MFA_ENABLED',
+        outcome: 'SUCCESS',
+      },
+    });
+    return { mfaEnabled: true, message: 'Multifactor authentication enabled.' };
+  }
+
+  async disableMfa(user: User, code: string) {
+    const fresh = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+    if (fresh.mfaEnabled && fresh.mfaSecretEnc) {
+      const secret = decryptSensitiveField(fresh.mfaSecretEnc);
+      if (!verifyTotpCode(secret, code)) {
+        throw new BadRequestException('Enter a valid current 6-digit TOTP code to disable MFA.');
+      }
+    }
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { mfaEnabled: false, mfaSecretEnc: null },
+    });
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: user.role === UserRole.ADMIN ? ActorType.ADMIN : ActorType.USER,
+        actorId: user.id,
+        action: 'MFA_DISABLED',
+        outcome: 'SUCCESS',
+      },
+    });
+    return { mfaEnabled: false, message: 'Multifactor authentication disabled.' };
+  }
+
+  async listSessions(user: User, currentSessionId?: string) {
+    const sessions = await this.prisma.userSession.findMany({
+      where: {
+        userId: user.id,
+        revokedAt: null,
+        expiresAt: { gt: new Date() },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 25,
+    });
+    return {
+      sessions: sessions.map((s) => ({
+        id: s.id,
+        clientIp: s.clientIp,
+        userAgent: s.userAgent,
+        createdAt: s.createdAt,
+        expiresAt: s.expiresAt,
+        isCurrent: s.id === currentSessionId,
+      })),
+    };
+  }
+
+  async revokeSession(user: User, sessionId: string) {
+    await this.prisma.userSession.updateMany({
+      where: { id: sessionId, userId: user.id },
+      data: { revokedAt: new Date() },
+    });
+    return { status: 'REVOKED', sessionId };
   }
 }

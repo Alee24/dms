@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { AdminUser } from './api/adminApi';
+import { StaffUser } from './api/enterpriseApi';
+import { ThemeProvider } from './components/ThemeProvider';
 import { AccessGate } from './pages/AccessGate';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { AdminLogin } from './pages/AdminLogin';
@@ -8,72 +9,78 @@ import { PortalSession } from './types/recovery';
 
 type PortalMode = 'admin' | 'recovery';
 
-export const App: React.FC = () => {
-  const [mode, setMode] = useState<PortalMode>('admin');
+const PortalRouter: React.FC = () => {
+  const [mode, setMode] = useState<PortalMode>(() =>
+    window.location.pathname.startsWith('/recovery') ? 'recovery' : 'admin',
+  );
   const [recoverySession, setRecoverySession] = useState<PortalSession | null>(null);
   const [adminToken, setAdminToken] = useState<string | null>(() =>
     sessionStorage.getItem('mulika_admin_token'),
   );
-  const [adminUser, setAdminUser] = useState<AdminUser | null>(() => {
+  const [adminUser, setAdminUser] = useState<StaffUser | null>(() => {
     const raw = sessionStorage.getItem('mulika_admin_user');
     try {
-      return raw ? (JSON.parse(raw) as AdminUser) : null;
+      return raw ? (JSON.parse(raw) as StaffUser) : null;
     } catch {
       return null;
     }
   });
 
-  if (mode === 'admin') {
-    if (adminToken && adminUser) {
+  if (mode === 'recovery') {
+    if (!recoverySession) {
       return (
-        <AdminDashboard
-          token={adminToken}
-          adminUser={adminUser}
-          onSignOut={() => {
-            sessionStorage.removeItem('mulika_admin_token');
-            sessionStorage.removeItem('mulika_admin_user');
-            setAdminToken(null);
-            setAdminUser(null);
+        <AccessGate
+          onAuthenticated={setRecoverySession}
+          onSwitchToAdmin={() => {
+            window.history.replaceState(null, '', '/');
+            setMode('admin');
           }}
         />
       );
     }
     return (
-      <AdminLogin
-        onAdminAuthenticated={(token, user) => {
-          sessionStorage.setItem('mulika_admin_token', token);
-          sessionStorage.setItem('mulika_admin_user', JSON.stringify(user));
-          setAdminToken(token);
-          setAdminUser(user);
-        }}
-        onSwitchToRecovery={() => setMode('recovery')}
+      <PortalDashboard
+        session={recoverySession}
+        onSignOut={() => setRecoverySession(null)}
       />
     );
   }
 
-  if (!recoverySession) {
+  if (adminToken && adminUser) {
     return (
-      <div>
-        <div className="mode-switch-bar">
-          <button
-            type="button"
-            className="btn-small"
-            onClick={() => setMode('admin')}
-          >
-            &larr; Back to Admin Console Login
-          </button>
-        </div>
-        <AccessGate onAuthenticated={setRecoverySession} />
-      </div>
+      <AdminDashboard
+        token={adminToken}
+        adminUser={adminUser}
+        onSignOut={() => {
+          sessionStorage.removeItem('mulika_admin_token');
+          sessionStorage.removeItem('mulika_admin_user');
+          setAdminToken(null);
+          setAdminUser(null);
+        }}
+      />
     );
   }
 
   return (
-    <PortalDashboard
-      session={recoverySession}
-      onSignOut={() => setRecoverySession(null)}
+    <AdminLogin
+      onAdminAuthenticated={(token, user) => {
+        sessionStorage.setItem('mulika_admin_token', token);
+        sessionStorage.setItem('mulika_admin_user', JSON.stringify(user));
+        setAdminToken(token);
+        setAdminUser(user);
+      }}
+      onSwitchToRecovery={() => {
+        window.history.replaceState(null, '', '/recovery');
+        setMode('recovery');
+      }}
     />
   );
 };
+
+export const App: React.FC = () => (
+  <ThemeProvider>
+    <PortalRouter />
+  </ThemeProvider>
+);
 
 export default App;

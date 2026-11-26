@@ -1,8 +1,8 @@
 {
-  "name": "dms-recovery-portal",
-  "version": "1.0.0",
+  "name": "mulika-mwizi-portal",
+  "version": "2.0.0",
   "private": true,
-  "description": "DMS — Dead Man Switch Read-Only Recovery Web Portal",
+  "description": "Mulika Mwizi (DMS) — Secure Administrator Console & Account-Free Device Owner Recovery Portal",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,15 +10,22 @@
     "preview": "vite preview"
   },
   "dependencies": {
+    "jspdf": "^2.5.2",
+    "jspdf-autotable": "^3.8.4",
     "leaflet": "^1.9.4",
+    "lucide-react": "^0.460.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@types/leaflet": "^1.9.14",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.15",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   }

@@ -43,6 +43,12 @@ enum UserRole {
   ADMIN
 }
 
+enum StaffRole {
+  SUPER_ADMIN
+  SUPPORT_OFFICER
+  AUDITOR
+}
+
 enum LicenseStatus {
   UNPAID
   TRIAL_REQUESTED
@@ -80,6 +86,7 @@ model Device {
   unenrolledAt           DateTime?              @map("unenrolled_at") @db.Timestamptz
   lastSyncAt             DateTime?              @map("last_sync_at") @db.Timestamptz
   retentionDays          Int                    @default(30) @map("retention_days")
+  capabilityReport       Json?                  @map("capability_report")
   createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz
   updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -89,10 +96,12 @@ model Device {
   incidents              RecoveryIncident[]
   locations              LocationRecord[]
   statusRecords          DeviceStatusRecord[]
+  securityEvents         DeviceSecurityEvent[]
   syncLogs               SynchronizationLog[]
   consentRecords         ConsentRecord[]
   auditLogs              AuditLog[]
   accountAssociations    DeviceAccountAssociation[]
+  locationAuthorizations LocationAccessAuthorization[]
 
   @@index([enrollmentStatus])
   @@map("devices")
@@ -186,6 +195,7 @@ model LocationRecord {
   provider             String            @default("gnss") @db.VarChar(32)
   batteryPercent       Int?              @map("battery_percent")
   connectivityStatus   String?           @map("connectivity_status") @db.VarChar(40)
+  encryptedCoords      String?           @map("encrypted_coords") @db.Text
   recordedAt           DateTime          @map("recorded_at") @db.Timestamptz
   uploadedAt           DateTime          @default(now()) @map("uploaded_at") @db.Timestamptz
 
@@ -226,6 +236,8 @@ model SynchronizationLog {
   acceptedCount     Int             @default(0) @map("accepted_count")
   duplicateCount    Int             @default(0) @map("duplicate_count")
   rejectedCount     Int             @default(0) @map("rejected_count")
+  latencyMs         Int?            @map("latency_ms")
+  errorMessage      String?         @map("error_message") @db.Text
   status            SyncBatchStatus @default(ACCEPTED)
   createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz
 
@@ -281,6 +293,7 @@ model User {
   phoneNumber        String?       @unique @map("phone_number") @db.VarChar(40)
   countryCode        String        @default("KE") @map("country_code") @db.VarChar(8)
   role               UserRole      @default(USER)
+  staffRole          StaffRole?    @map("staff_role")
   passwordHash       String        @map("password_hash") @db.VarChar(256)
   salt               String        @db.VarChar(64)
   licenseStatus      LicenseStatus @default(UNPAID) @map("license_status")
@@ -301,10 +314,106 @@ model User {
   recoveryTokens     AccountRecoveryToken[]
   deviceLinks        DeviceAccountAssociation[]
   payments           Payment[]
+  locationAuths      LocationAccessAuthorization[] @relation("StaffLocationAuths")
+  grantedAuths       LocationAccessAuthorization[] @relation("GrantedLocationAuths")
 
   @@index([licenseStatus])
   @@index([role])
   @@map("users")
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(40)
+  name        String           @db.VarChar(100)
+  description String           @db.Text
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz
+
+  permissions RolePermission[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(uuid()) @db.Uuid
+  code        String           @unique @db.VarChar(80)
+  description String           @db.Text
+
+  roles       RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String     @map("role_id") @db.Uuid
+  permissionId String     @map("permission_id") @db.Uuid
+
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model DeviceSecurityEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  deviceId      String   @map("device_id") @db.Uuid
+  clientEventId String   @map("client_event_id") @db.VarChar(64)
+  category      String   @db.VarChar(64)
+  outcome       String   @db.VarChar(40)
+  details       String   @db.Text
+  incidentRef   String?  @map("incident_ref") @db.VarChar(64)
+  recordedAt    DateTime @map("recorded_at") @db.Timestamptz
+  uploadedAt    DateTime @default(now()) @map("uploaded_at") @db.Timestamptz
+
+  device        Device   @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, clientEventId])
+  @@index([deviceId, recordedAt])
+  @@index([category, recordedAt])
+  @@map("device_security_events")
+}
+
+model LocationAccessAuthorization {
+  id            String    @id @default(uuid()) @db.Uuid
+  deviceId      String    @map("device_id") @db.Uuid
+  staffUserId   String    @map("staff_user_id") @db.Uuid
+  grantedById   String    @map("granted_by_id") @db.Uuid
+  caseReference String    @map("case_reference") @db.VarChar(80)
+  justification String    @db.Text
+  expiresAt     DateTime  @map("expires_at") @db.Timestamptz
+  revokedAt     DateTime? @map("revoked_at") @db.Timestamptz
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  device        Device    @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  staffUser     User      @relation("StaffLocationAuths", fields: [staffUserId], references: [id], onDelete: Cascade)
+  grantedBy     User      @relation("GrantedLocationAuths", fields: [grantedById], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, staffUserId, expiresAt])
+  @@map("location_access_authorizations")
+}
+
+model SystemSettings {
+  id                      String    @id @default("default") @db.VarChar(32)
+  appName                 String    @default("Mulika Mwizi") @map("app_name") @db.VarChar(120)
+  tagline                 String    @default("Device Security Portal (DMS)") @db.VarChar(200)
+  logoUrl                 String    @default("/logo.png") @map("logo_url") @db.VarChar(512)
+  defaultTheme            String    @default("dark") @map("default_theme") @db.VarChar(16)
+  locationRetentionDays   Int       @default(30) @map("location_retention_days")
+  eventRetentionDays      Int       @default(90) @map("event_retention_days")
+  auditRetentionDays      Int       @default(365) @map("audit_retention_days")
+  mapTileUrl              String    @default("https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png") @map("map_tile_url") @db.VarChar(512)
+  mapLightTileUrl         String    @default("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png") @map("map_light_tile_url") @db.VarChar(512)
+  mapAttribution          String    @default("OpenStreetMap & CARTO") @map("map_attribution") @db.VarChar(255)
+  defaultCenterLat        Float     @default(-1.286389) @map("default_center_lat")
+  defaultCenterLng        Float     @default(36.817223) @map("default_center_lng")
+  requireCaseAuthForStaff Boolean   @default(true) @map("require_case_auth_for_staff")
+  rateLimitPerMinute      Int       @default(120) @map("rate_limit_per_minute")
+  lastBackupAt            DateTime? @map("last_backup_at") @db.Timestamptz
+  backupStatus            String    @default("SCHEDULED_DAILY") @map("backup_status") @db.VarChar(40)
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@map("system_settings")
 }
 
 model Payment {

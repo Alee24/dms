@@ -1,9 +1,11 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Req,
   UseGuards,
@@ -19,6 +21,7 @@ import {
   LoginUserDto,
   RegisterUserDto,
   RequestTrialDto,
+  VerifyTotpDto,
 } from './auth.dto';
 import { AuthService } from './auth.service';
 
@@ -87,5 +90,57 @@ export class AuthController {
     @Body() dto: LinkDeviceDto,
   ) {
     return this.authService.linkDevice(req.authUser!, dto);
+  }
+
+  @Post('mfa/setup')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Generate a TOTP MFA secret and otpauth URI for authenticator apps.' })
+  setupMfa(@Req() req: AuthenticatedUserRequest) {
+    return this.authService.setupMfa(req.authUser!);
+  }
+
+  @Post('mfa/enable')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify TOTP code and enable multifactor authentication.' })
+  enableMfa(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: VerifyTotpDto,
+  ) {
+    return this.authService.enableMfa(req.authUser!, dto.code);
+  }
+
+  @Post('mfa/disable')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Disable multifactor authentication after verifying current TOTP code.' })
+  disableMfa(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: VerifyTotpDto,
+  ) {
+    return this.authService.disableMfa(req.authUser!, dto.code);
+  }
+
+  @Get('sessions')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List active sessions for the current account.' })
+  listSessions(@Req() req: AuthenticatedUserRequest) {
+    return this.authService.listSessions(req.authUser!, req.authSessionId);
+  }
+
+  @Delete('sessions/:id')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Revoke a specific active session.' })
+  revokeSession(
+    @Req() req: AuthenticatedUserRequest,
+    @Param('id') id: string,
+  ) {
+    return this.authService.revokeSession(req.authUser!, id);
   }
 }

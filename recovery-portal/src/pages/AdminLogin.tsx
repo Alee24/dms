@@ -1,8 +1,10 @@
 import React, { useState } from 'react';
-import { adminApi, AdminUser } from '../api/adminApi';
+import { KeyRound, Lock, Monitor, Moon, ShieldCheck, Sun } from 'lucide-react';
+import { enterpriseApi, StaffUser } from '../api/enterpriseApi';
+import { useTheme } from '../components/ThemeProvider';
 
 interface Props {
-  onAdminAuthenticated: (token: string, user: AdminUser) => void;
+  onAdminAuthenticated: (token: string, user: StaffUser) => void;
   onSwitchToRecovery: () => void;
 }
 
@@ -10,8 +12,11 @@ export const AdminLogin: React.FC<Props> = ({
   onAdminAuthenticated,
   onSwitchToRecovery,
 }) => {
+  const { theme, setTheme } = useTheme();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -20,55 +25,91 @@ export const AdminLogin: React.FC<Props> = ({
     setError(null);
     setLoading(true);
     try {
-      const res = await adminApi.login(identifier.trim(), password);
-      if (res.user.role !== 'ADMIN') {
-        setError('This console requires an Administrator account.');
+      const res = await enterpriseApi.login(
+        identifier.trim(),
+        password,
+        mfaRequired ? totpCode.trim() : undefined,
+      );
+      if (res.mfaRequired) {
+        setMfaRequired(true);
+        return;
+      }
+      if (!res.accessToken || !res.user || res.user.role !== 'ADMIN') {
+        setError('Administrator credentials required to access this console.');
         return;
       }
       onAdminAuthenticated(res.accessToken, res.user);
     } catch (err) {
-      setError((err as Error).message || 'Sign-in failed.');
+      setError((err as Error).message || 'Authentication failed.');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="gate-wrapper">
-      <div className="gate-card glass-panel">
-        <div className="brand-header">
-          <img src="/logo.png" alt="Mulika Mwizi" className="brand-logo" />
-          <div>
-            <h1>Mulika Mwizi</h1>
-            <p className="subtitle">Admin Console &amp; Recovery Portal</p>
+    <div className="flex min-h-screen items-center justify-center p-4">
+      <div className="glass-card w-full max-w-md p-7 shadow-2xl">
+        <div className="mb-5 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <img src="/logo.png" alt="Mulika Mwizi" className="h-11 w-11 rounded-lg object-contain" />
+            <div>
+              <h1 className="text-lg font-bold tracking-tight">Mulika Mwizi</h1>
+              <p className="text-xs text-muted">Device Security Portal (DMS)</p>
+            </div>
+          </div>
+          <div className="flex items-center rounded-lg border border-slate-500/20 p-0.5">
+            {(
+              [
+                ['dark', Moon],
+                ['light', Sun],
+                ['system', Monitor],
+              ] as const
+            ).map(([m, Icon]) => (
+              <button
+                key={m}
+                type="button"
+                onClick={() => setTheme(m)}
+                title={`Theme: ${m}`}
+                className={`rounded-md p-1.5 ${
+                  theme === m ? 'bg-primary text-white' : 'text-muted hover:text-white'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            ))}
           </div>
         </div>
 
-        <div className="mode-tabs">
-          <button type="button" className="mode-tab active">
-            Admin Console
+        {/* Strict Separation Switcher */}
+        <div className="mb-5 grid grid-cols-2 gap-2 rounded-xl border border-slate-500/20 bg-slate-900/30 p-1 text-xs">
+          <button
+            type="button"
+            className="rounded-lg bg-primary py-2 font-semibold text-white"
+          >
+            Administrator Portal
           </button>
           <button
             type="button"
-            className="mode-tab"
             onClick={onSwitchToRecovery}
+            className="rounded-lg py-2 font-medium text-muted hover:bg-white/5"
           >
-            Device Recovery Map
+            Owner Recovery Portal
           </button>
         </div>
 
-        <div className="readonly-banner">
-          <strong>mulika.kkdes.co.ke — Management Console</strong>
-          <span>
-            Manage enrolled users, grant 30-day trials, approve M-Pesa &amp;
-            direct transfers, configure one-time fees, and inspect recovery
-            alerts.
-          </span>
+        <div className="mb-5 flex items-start gap-2.5 rounded-xl border border-blue-500/30 bg-blue-500/10 p-3 text-xs">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+          <div>
+            <p className="font-semibold">Read-Only Recovery Infrastructure</p>
+            <p className="mt-0.5 text-[11px] text-muted">
+              SMS remains the exclusive remote control channel. This portal never sends remote lock or deactivation commands.
+            </p>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="gate-form">
-          <label>
-            Admin Email or Phone
+        <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          <label className="block space-y-1">
+            <span className="text-muted">Administrator Email or Phone</span>
             <input
               type="text"
               value={identifier}
@@ -76,10 +117,11 @@ export const AdminLogin: React.FC<Props> = ({
               placeholder="mettoalex@gmail.com"
               required
               autoComplete="username"
+              className="field-input w-full"
             />
           </label>
-          <label>
-            Password
+          <label className="block space-y-1">
+            <span className="text-muted">Password</span>
             <input
               type="password"
               value={password}
@@ -87,19 +129,47 @@ export const AdminLogin: React.FC<Props> = ({
               placeholder="Enter administrator password"
               required
               autoComplete="current-password"
+              className="field-input w-full"
             />
           </label>
 
-          {error && <div className="error-box">{error}</div>}
+          {mfaRequired && (
+            <label className="block space-y-1">
+              <span className="flex items-center gap-1.5 text-sky-400">
+                <KeyRound className="h-3.5 w-3.5" /> 6-Digit Authenticator Code (MFA)
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                value={totpCode}
+                onChange={(e) => setTotpCode(e.target.value)}
+                placeholder="000000"
+                required
+                className="field-input w-full font-mono tracking-widest"
+              />
+            </label>
+          )}
 
-          <button type="submit" className="btn-primary" disabled={loading}>
-            {loading ? 'Signing In...' : 'Sign In to Admin Console'}
+          {error && (
+            <div className="rounded-lg border border-red-500/40 bg-red-500/15 p-2.5 text-red-300">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary py-2.5 text-sm font-semibold text-white hover:bg-blue-500 disabled:opacity-60"
+          >
+            <Lock className="h-4 w-4" />
+            {loading ? 'Authenticating...' : mfaRequired ? 'Verify Code & Sign In' : 'Sign In'}
           </button>
         </form>
 
-        <div className="gate-footer">
-          KK Dynamic Enterprise Solutions Ltd. &bull; Mulika Mwizi Platform
-        </div>
+        <p className="mt-5 text-center text-[11px] text-muted">
+          KK Dynamic Enterprise Solutions Ltd. &bull; mulika.kkdes.co.ke
+        </p>
       </div>
     </div>
   );

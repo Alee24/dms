@@ -1,909 +1,591 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  AdminAlert,
-  adminApi,
-  AdminOverview,
-  AdminPayment,
-  AdminUser,
-  BillingSettings,
-} from '../api/adminApi';
+  Activity,
+  AlertTriangle,
+  BarChart3,
+  Bell,
+  ChevronRight,
+  CreditCard,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Map as MapIcon,
+  Menu,
+  Monitor,
+  Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Radio,
+  Search,
+  Settings,
+  Shield,
+  ShieldAlert,
+  Smartphone,
+  Sun,
+  Users,
+  X,
+} from 'lucide-react';
+import { DashboardData, enterpriseApi, StaffUser } from '../api/enterpriseApi';
+import { DashboardModule } from '../components/DashboardModule';
+import {
+  ReportsView,
+  StaffAccessView,
+  SystemHealthView,
+  SystemSettingsView,
+  UsersAndBillingView,
+} from '../components/GovernanceModules';
+import {
+  DeviceDetailsView,
+  DevicesRegistryView,
+  IncidentsView,
+  RecoveryMapAndHistoryView,
+  SecurityEventsAndSyncView,
+} from '../components/OperationsModules';
+import { useTheme } from '../components/ThemeProvider';
+import {
+  exportReportCsv,
+  exportReportExcel,
+  exportReportPdf,
+} from '../utils/exportReports';
 
 interface Props {
   token: string;
-  adminUser: AdminUser;
+  adminUser: StaffUser;
   onSignOut: () => void;
 }
 
-type TabKey = 'overview' | 'users' | 'payments' | 'alerts' | 'settings';
+type SectionKey =
+  | 'dashboard'
+  | 'devices'
+  | 'device-details'
+  | 'incidents'
+  | 'map'
+  | 'locations'
+  | 'security-events'
+  | 'sync'
+  | 'users-billing'
+  | 'reports'
+  | 'access'
+  | 'health'
+  | 'settings';
 
-export const AdminDashboard: React.FC<Props> = ({
-  token,
-  adminUser,
-  onSignOut,
-}) => {
-  const [tab, setTab] = useState<TabKey>('overview');
-  const [overview, setOverview] = useState<AdminOverview | null>(null);
-  const [users, setUsers] = useState<AdminUser[]>([]);
-  const [payments, setPayments] = useState<AdminPayment[]>([]);
-  const [alerts, setAlerts] = useState<AdminAlert[]>([]);
-  const [settings, setSettings] = useState<BillingSettings | null>(null);
+const SECTION_LABELS: Record<SectionKey, string> = {
+  dashboard: 'Dashboard',
+  devices: 'Devices',
+  'device-details': 'Device Details',
+  incidents: 'Incidents',
+  map: 'Recovery Map',
+  locations: 'Location History',
+  'security-events': 'Security Events',
+  sync: 'Sync Monitor',
+  'users-billing': 'Users & Billing',
+  reports: 'Reports',
+  access: 'Staff & Access',
+  health: 'System Health',
+  settings: 'System Settings',
+};
 
-  const [search, setSearch] = useState('');
-  const [userFilter, setUserFilter] = useState('ALL');
-  const [paymentFilter, setPaymentFilter] = useState('ALL');
-  const [loading, setLoading] = useState(false);
+export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut }) => {
+  const { theme, setTheme } = useTheme();
+  const [section, setSection] = useState<SectionKey>('dashboard');
+  const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
+  const [openEnrollOnDevices, setOpenEnrollOnDevices] = useState(false);
+
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [showNotif, setShowNotif] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+
+  const [periodDays, setPeriodDays] = useState(7);
+  const [dashboard, setDashboard] = useState<DashboardData | null>(null);
   const [toast, setToast] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
-  // Create User Modal State
-  const [showCreateModal, setShowCreateModal] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newEmail, setNewEmail] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [newCountry, setNewCountry] = useState('KE');
-  const [newPassword, setNewPassword] = useState('');
-  const [newLicense, setNewLicense] = useState<'UNPAID' | 'TRIAL_ACTIVE' | 'PAID_LIFETIME'>('TRIAL_ACTIVE');
-  const [newTrialDays, setNewTrialDays] = useState(30);
+  const staffRole = adminUser.staffRole ?? 'SUPER_ADMIN';
+  const isSuperAdmin = staffRole === 'SUPER_ADMIN';
+  const canWrite = staffRole === 'SUPER_ADMIN' || staffRole === 'SUPPORT_OFFICER';
 
-  const notify = (msg: string) => {
+  const notify = useCallback((msg: string) => {
     setToast(msg);
-    setTimeout(() => setToast(null), 4000);
-  };
+    window.setTimeout(() => setToast(null), 4500);
+  }, []);
 
-  const loadAll = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadDashboard = useCallback(async () => {
     try {
-      const [ov, uRes, pRes, aRes] = await Promise.all([
-        adminApi.getOverview(token),
-        adminApi.listUsers(token, search, userFilter),
-        adminApi.listPayments(token, paymentFilter),
-        adminApi.listAlerts(token),
-      ]);
-      setOverview(ov);
-      setSettings(ov.billingSettings);
-      setUsers(uRes.users);
-      setPayments(pRes.payments);
-      setAlerts(aRes.alerts);
+      const res = await enterpriseApi.getDashboard(token, periodDays);
+      setDashboard(res);
     } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setLoading(false);
+      notify((err as Error).message);
     }
-  }, [token, search, userFilter, paymentFilter]);
+  }, [token, periodDays, notify]);
 
   useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+    void loadDashboard();
+  }, [loadDashboard]);
 
-  const handleCreateUser = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleQuickReport = async (type: string, format: 'pdf' | 'csv' | 'xlsx') => {
     try {
-      await adminApi.createUser(token, {
-        fullName: newName.trim(),
-        email: newEmail.trim(),
-        phoneNumber: newPhone.trim(),
-        countryCode: newCountry.trim().toUpperCase(),
-        password: newPassword,
-        initialLicense: newLicense,
-        trialDays: newTrialDays,
-      });
-      setShowCreateModal(false);
-      setNewName('');
-      setNewEmail('');
-      setNewPhone('');
-      setNewPassword('');
-      notify('User created successfully.');
-      await loadAll();
+      const report = await enterpriseApi.fetchReport(token, type);
+      if (format === 'pdf') exportReportPdf(report);
+      else if (format === 'xlsx') exportReportExcel(report);
+      else exportReportCsv(report);
+      notify(`Exported ${report.title} (${format.toUpperCase()}).`);
     } catch (err) {
-      setError((err as Error).message);
+      notify((err as Error).message);
     }
   };
 
-  const handleGrantTrial = async (user: AdminUser) => {
-    const defaultDays = settings?.defaultTrialDays ?? 30;
-    const raw = window.prompt(
-      `Grant free trial to ${user.fullName} (${user.phoneNumber ?? user.email}).\nEnter trial duration in days:`,
-      String(defaultDays),
-    );
-    if (!raw) return;
-    const days = Math.max(1, Math.min(365, parseInt(raw, 10) || defaultDays));
-    try {
-      const res = await adminApi.grantTrial(token, user.id, days, false);
-      notify(res.message);
-      await loadAll();
-    } catch (err) {
-      setError((err as Error).message);
-    }
+  const openDevice = (id: string) => {
+    setSelectedDeviceId(id);
+    setSection('device-details');
   };
 
-  const handleSetLicense = async (
-    user: AdminUser,
-    licenseStatus: AdminUser['licenseStatus'],
-  ) => {
-    try {
-      await adminApi.updateLicense(
-        token,
-        user.id,
-        licenseStatus,
-        licenseStatus === 'SUSPENDED',
-      );
-      notify(`Updated ${user.fullName} to ${licenseStatus.replace(/_/g, ' ')}.`);
-      await loadAll();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
+  const navItems: Array<{
+    key: SectionKey;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { key: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+    { key: 'devices', label: 'Devices', icon: Smartphone },
+    {
+      key: 'incidents',
+      label: 'Incidents',
+      icon: AlertTriangle,
+      badge: dashboard?.kpis.activeIncidents || 0,
+    },
+    { key: 'map', label: 'Recovery Map', icon: MapIcon },
+    { key: 'locations', label: 'Location History', icon: History },
+    { key: 'security-events', label: 'Security Events', icon: ShieldAlert },
+    { key: 'sync', label: 'Sync Monitor', icon: Radio },
+    { key: 'users-billing', label: 'Users & Billing', icon: CreditCard },
+    { key: 'reports', label: 'Reports', icon: BarChart3 },
+    { key: 'access', label: 'Staff & Access', icon: Users },
+    { key: 'health', label: 'System Health', icon: Activity },
+    { key: 'settings', label: 'System Settings', icon: Settings },
+  ];
 
-  const handleApprovePayment = async (p: AdminPayment) => {
-    try {
-      const res = await adminApi.approvePayment(token, p.id);
-      notify(res.message);
-      await loadAll();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
+  const notifCount =
+    (dashboard?.kpis.activeIncidents ?? 0) +
+    (dashboard?.kpis.pendingTrials ?? 0) +
+    (dashboard?.kpis.pendingPayments ?? 0);
 
-  const handleRejectPayment = async (p: AdminPayment) => {
-    const reason = window.prompt('Reason for rejecting payment:', 'Transaction reference not found');
-    if (reason === null) return;
-    try {
-      await adminApi.rejectPayment(token, p.id, reason);
-      notify('Payment rejected.');
-      await loadAll();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  const handleSaveSettings = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!settings) return;
-    try {
-      const updated = await adminApi.updateBillingSettings(token, {
-        feeKes: Number(settings.feeKes),
-        feeUsd: Number(settings.feeUsd),
-        defaultTrialDays: Number(settings.defaultTrialDays),
-        mpesaPaybill: settings.mpesaPaybill,
-        mpesaAccountName: settings.mpesaAccountName,
-        mpesaInstructions: settings.mpesaInstructions,
-        bankTransferInstructions: settings.bankTransferInstructions,
-        usdPaymentLink: settings.usdPaymentLink,
-      });
-      setSettings(updated);
-      notify('One-time fee, trial duration, and payment settings saved.');
-      await loadAll();
-    } catch (err) {
-      setError((err as Error).message);
-    }
-  };
-
-  const badgeClass = (status: string) => {
-    switch (status) {
-      case 'PAID_LIFETIME':
-      case 'COMPLETED':
-      case 'RECOVERED':
-        return 'badge badge-green';
-      case 'TRIAL_ACTIVE':
-        return 'badge badge-cyan';
-      case 'TRIAL_REQUESTED':
-      case 'PENDING_PAYMENT':
-      case 'PENDING':
-        return 'badge badge-amber';
-      case 'ACTIVE':
-      case 'SUSPENDED':
-      case 'REJECTED':
-      case 'FAILED':
-        return 'badge badge-recent';
-      default:
-        return 'badge badge-muted';
-    }
-  };
-
-  const m = overview?.metrics;
-
-  return (
-    <div className="admin-shell">
-      <header className="portal-topbar">
-        <div className="topbar-brand">
-          <img src="/logo.png" alt="Mulika Mwizi" className="topbar-logo" />
-          <div>
-            <div className="topbar-title">Mulika Mwizi — Admin Console</div>
-            <div className="topbar-sub">
-              mulika.kkdes.co.ke &bull; Signed in as {adminUser.email}
+  const renderSidebarContent = (isMobile = false) => (
+    <div className="flex h-full flex-col">
+      {/* Brand */}
+      <div className="flex items-center justify-between gap-2 border-b border-slate-500/15 px-4 py-4">
+        <div className="flex items-center gap-2.5 overflow-hidden">
+          <img src="/logo.png" alt="Mulika Mwizi" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
+          {(!collapsed || isMobile) && (
+            <div className="min-w-0">
+              <p className="truncate text-sm font-bold tracking-tight">
+                {dashboard?.branding.appName ?? 'Mulika Mwizi'}
+              </p>
+              <p className="truncate text-[10px] text-muted">
+                {dashboard?.branding.tagline ?? 'Device Security Portal (DMS)'}
+              </p>
             </div>
-          </div>
+          )}
         </div>
-        <div className="topbar-actions">
+        {isMobile && (
           <button
             type="button"
-            className="btn-secondary"
-            onClick={() => void loadAll()}
-            disabled={loading}
+            onClick={() => setMobileMenuOpen(false)}
+            className="rounded-lg p-1.5 text-muted hover:bg-white/5"
           >
-            {loading ? 'Refreshing...' : 'Refresh'}
+            <X className="h-4 w-4" />
           </button>
-          <button
-            type="button"
-            className="btn-primary"
-            onClick={() => setShowCreateModal(true)}
-          >
-            + Create User
-          </button>
-          <button
-            type="button"
-            className="btn-outline"
-            onClick={() => {
-              void adminApi.logout(token).catch(() => undefined);
-              onSignOut();
-            }}
-          >
-            Sign Out
-          </button>
-        </div>
-      </header>
+        )}
+      </div>
 
-      <main className="portal-main">
-        <nav className="admin-nav">
-          {(
-            [
-              ['overview', 'Overview'],
-              ['users', `Users & Trials (${m?.totalUsers ?? users.length})`],
-              ['payments', `Payments (${m?.pendingPayments ?? 0} pending)`],
-              ['alerts', `Alerts & Devices (${m?.totalAlerts ?? alerts.length})`],
-              ['settings', 'Fees & Payment Settings'],
-            ] as [TabKey, string][]
-          ).map(([key, label]) => (
+      {/* Navigation Links */}
+      <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-3">
+        {navItems.map((item) => {
+          const Icon = item.icon;
+          const active =
+            section === item.key ||
+            (section === 'device-details' && item.key === 'devices');
+          return (
             <button
-              key={key}
+              key={item.key}
               type="button"
-              className={`chip ${tab === key ? 'active' : ''}`}
-              onClick={() => setTab(key)}
+              onClick={() => {
+                setSection(item.key);
+                setMobileMenuOpen(false);
+              }}
+              className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
+                active
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'text-muted hover:bg-white/5 hover:text-white'
+              }`}
+              title={collapsed && !isMobile ? item.label : undefined}
             >
-              {label}
+              <span className="flex items-center gap-2.5 truncate">
+                <Icon className="h-4 w-4 shrink-0" />
+                {(!collapsed || isMobile) && <span className="truncate">{item.label}</span>}
+              </span>
+              {(!collapsed || isMobile) && item.badge && item.badge > 0 ? (
+                <span className="rounded-full bg-red-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {item.badge}
+                </span>
+              ) : null}
             </button>
-          ))}
-        </nav>
+          );
+        })}
+      </nav>
 
-        {toast && <div className="toast-banner">{toast}</div>}
-        {error && <div className="error-box">{error}</div>}
-
-        {tab === 'overview' && m && (
-          <>
-            <section className="summary-grid">
-              <div className="metric-card">
-                <span className="metric-label">Enrolled Users</span>
-                <strong className="metric-value metric-big">{m.totalUsers}</strong>
-                <span className="metric-meta">
-                  {m.paidUsers} paid lifetime &bull; {m.activeTrials} on active trial
-                </span>
-              </div>
-              <div className="metric-card">
-                <span className="metric-label">Pending Approvals</span>
-                <strong className="metric-value metric-big status-amber">
-                  {m.trialRequests + m.pendingPayments}
-                </strong>
-                <span className="metric-meta">
-                  {m.trialRequests} trial request(s) &bull; {m.pendingPayments} payment(s)
-                </span>
-              </div>
-              <div className="metric-card">
-                <span className="metric-label">Alerts Given (Total)</span>
-                <strong className="metric-value metric-big status-red">
-                  {m.totalAlerts}
-                </strong>
-                <span className="metric-meta">
-                  {m.activeAlerts} currently active &bull; {m.totalDevices} linked device(s)
-                </span>
-              </div>
-              <div className="metric-card">
-                <span className="metric-label">Confirmed Revenue</span>
-                <strong className="metric-value metric-big status-green">
-                  KES {m.revenueKes.toLocaleString()}
-                </strong>
-                <span className="metric-meta">
-                  USD ${m.revenueUsd.toFixed(2)} international &bull; Fee: KES{' '}
-                  {overview?.billingSettings.feeKes} / ${overview?.billingSettings.feeUsd}
-                </span>
-              </div>
-            </section>
-
-            <section className="table-panel">
-              <div className="panel-header">
-                <h2>Action Needed: Trial Requests &amp; Pending Payments</h2>
-                <button
-                  type="button"
-                  className="btn-small"
-                  onClick={() => setTab('users')}
-                >
-                  Manage All Users
-                </button>
-              </div>
-              {users.filter(
-                (u) =>
-                  u.licenseStatus === 'TRIAL_REQUESTED' ||
-                  u.licenseStatus === 'PENDING_PAYMENT',
-              ).length === 0 ? (
-                <p className="empty-state">
-                  No pending trial requests or unverified payments right now.
-                </p>
-              ) : (
-                <div className="table-scroll">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>User</th>
-                        <th>Phone</th>
-                        <th>Country</th>
-                        <th>Status</th>
-                        <th>Note</th>
-                        <th>Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {users
-                        .filter(
-                          (u) =>
-                            u.licenseStatus === 'TRIAL_REQUESTED' ||
-                            u.licenseStatus === 'PENDING_PAYMENT',
-                        )
-                        .map((u) => (
-                          <tr key={u.id}>
-                            <td>
-                              <strong>{u.fullName}</strong>
-                              <div className="muted">{u.email}</div>
-                            </td>
-                            <td className="mono">{u.phoneNumber ?? '—'}</td>
-                            <td>{u.countryCode}</td>
-                            <td>
-                              <span className={badgeClass(u.licenseStatus)}>
-                                {u.licenseStatus.replace(/_/g, ' ')}
-                              </span>
-                            </td>
-                            <td className="muted">{u.trialRequestNote ?? '—'}</td>
-                            <td>
-                              <div className="report-actions">
-                                <button
-                                  type="button"
-                                  className="btn-small btn-cyan"
-                                  onClick={() => void handleGrantTrial(u)}
-                                >
-                                  Grant Trial
-                                </button>
-                                <button
-                                  type="button"
-                                  className="btn-small btn-green"
-                                  onClick={() =>
-                                    void handleSetLicense(u, 'PAID_LIFETIME')
-                                  }
-                                >
-                                  Mark Paid
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </>
-        )}
-
-        {tab === 'users' && (
-          <section className="table-panel">
-            <div className="panel-header">
-              <h2>Enrolled Users, Phone Numbers, Trials &amp; Alert Counts</h2>
-              <button
-                type="button"
-                className="btn-primary"
-                onClick={() => setShowCreateModal(true)}
-              >
-                + Create User
-              </button>
-            </div>
-            <div className="filter-bar" style={{ marginBottom: 14 }}>
-              <input
-                type="search"
-                placeholder="Search by name, phone, or email..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                style={{ minWidth: 260 }}
-              />
-              <select
-                value={userFilter}
-                onChange={(e) => setUserFilter(e.target.value)}
-              >
-                <option value="ALL">All Statuses</option>
-                <option value="TRIAL_REQUESTED">Trial Requested</option>
-                <option value="TRIAL_ACTIVE">Trial Active</option>
-                <option value="PENDING_PAYMENT">Pending Payment</option>
-                <option value="PAID_LIFETIME">Paid Lifetime</option>
-                <option value="UNPAID">Unpaid</option>
-                <option value="SUSPENDED">Suspended</option>
-              </select>
-            </div>
-
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Name &amp; Email</th>
-                    <th>Phone Number</th>
-                    <th>Country</th>
-                    <th>License / Trial</th>
-                    <th>Devices</th>
-                    <th>Alerts Given</th>
-                    <th>Enrolled</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((u) => (
-                    <tr key={u.id}>
-                      <td>
-                        <strong>{u.fullName || 'Unnamed'}</strong>{' '}
-                        {u.role === 'ADMIN' && (
-                          <span className="badge badge-cyan">ADMIN</span>
-                        )}
-                        <div className="muted">{u.email}</div>
-                      </td>
-                      <td className="mono">{u.phoneNumber ?? '—'}</td>
-                      <td>{u.countryCode}</td>
-                      <td>
-                        <span className={badgeClass(u.licenseStatus)}>
-                          {u.licenseStatus.replace(/_/g, ' ')}
-                        </span>
-                        {u.licenseStatus === 'TRIAL_ACTIVE' && (
-                          <div className="muted">
-                            {u.trialDaysRemaining}d left (ends{' '}
-                            {u.trialExpiresAt?.slice(0, 10)})
-                          </div>
-                        )}
-                      </td>
-                      <td>{u.devicesCount ?? 0}</td>
-                      <td>
-                        <strong
-                          className={
-                            (u.alertsCount ?? 0) > 0 ? 'status-red' : ''
-                          }
-                        >
-                          {u.alertsCount ?? 0}
-                        </strong>
-                      </td>
-                      <td className="muted">{u.createdAt.slice(0, 10)}</td>
-                      <td>
-                        {u.role !== 'ADMIN' && (
-                          <div className="report-actions">
-                            <button
-                              type="button"
-                              className="btn-small btn-cyan"
-                              onClick={() => void handleGrantTrial(u)}
-                            >
-                              Grant Trial
-                            </button>
-                            {u.licenseStatus !== 'PAID_LIFETIME' && (
-                              <button
-                                type="button"
-                                className="btn-small btn-green"
-                                onClick={() =>
-                                  void handleSetLicense(u, 'PAID_LIFETIME')
-                                }
-                              >
-                                Activate Paid
-                              </button>
-                            )}
-                            {u.licenseStatus !== 'SUSPENDED' ? (
-                              <button
-                                type="button"
-                                className="btn-small btn-red"
-                                onClick={() =>
-                                  void handleSetLicense(u, 'SUSPENDED')
-                                }
-                              >
-                                Suspend
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                className="btn-small"
-                                onClick={() =>
-                                  void handleSetLicense(u, 'UNPAID')
-                                }
-                              >
-                                Unsuspend
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {users.length === 0 && (
-                    <tr>
-                      <td colSpan={8} className="empty-state">
-                        No users found. Click &ldquo;+ Create User&rdquo; or let
-                        users sign up from the Mulika Mwizi Android app.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        {tab === 'payments' && (
-          <section className="table-panel">
-            <div className="panel-header">
-              <h2>M-Pesa &amp; Direct Money Transfer Payments</h2>
-              <select
-                value={paymentFilter}
-                onChange={(e) => setPaymentFilter(e.target.value)}
-                className="chip"
-              >
-                <option value="ALL">All Payments</option>
-                <option value="PENDING">Pending Approval</option>
-                <option value="COMPLETED">Completed</option>
-                <option value="REJECTED">Rejected</option>
-              </select>
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>User</th>
-                    <th>Amount</th>
-                    <th>Method</th>
-                    <th>Payer Phone</th>
-                    <th>Reference / M-Pesa Code</th>
-                    <th>Status</th>
-                    <th>Date</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {payments.map((p) => (
-                    <tr key={p.id}>
-                      <td>
-                        <strong>{p.user?.fullName ?? '—'}</strong>
-                        <div className="muted">{p.user?.phoneNumber ?? p.user?.email}</div>
-                      </td>
-                      <td className="mono">
-                        <strong>
-                          {p.currency} {p.amount}
-                        </strong>
-                      </td>
-                      <td>{p.method.replace(/_/g, ' ')}</td>
-                      <td className="mono">{p.payerPhone ?? '—'}</td>
-                      <td className="mono">{p.transactionRef ?? 'Awaiting STK'}</td>
-                      <td>
-                        <span className={badgeClass(p.status)}>{p.status}</span>
-                      </td>
-                      <td className="muted">{p.createdAt.slice(0, 16).replace('T', ' ')}</td>
-                      <td>
-                        {p.status === 'PENDING' && (
-                          <div className="report-actions">
-                            <button
-                              type="button"
-                              className="btn-small btn-green"
-                              onClick={() => void handleApprovePayment(p)}
-                            >
-                              Approve &amp; Activate
-                            </button>
-                            <button
-                              type="button"
-                              className="btn-small btn-red"
-                              onClick={() => void handleRejectPayment(p)}
-                            >
-                              Reject
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {payments.length === 0 && (
-                    <tr>
-                      <td colSpan={8} className="empty-state">
-                        No payment submissions yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        {tab === 'alerts' && (
-          <section className="table-panel">
-            <div className="panel-header">
-              <h2>Recovery Alerts &amp; Triggered Devices ({alerts.length})</h2>
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Status</th>
-                    <th>User &amp; Phone</th>
-                    <th>Device</th>
-                    <th>Trigger</th>
-                    <th>Activated At</th>
-                    <th>Last Coordinates</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {alerts.map((a) => (
-                    <tr key={a.id}>
-                      <td>
-                        <span className={badgeClass(a.status)}>{a.status}</span>
-                      </td>
-                      <td>
-                        <strong>{a.owner?.fullName ?? 'Unlinked Device'}</strong>
-                        <div className="muted mono">
-                          {a.owner?.phoneNumber ?? a.owner?.email ?? '—'}
-                        </div>
-                      </td>
-                      <td>
-                        {a.device.manufacturer} {a.device.model ?? a.device.nickname}
-                        <div className="muted mono">{a.device.appDeviceId}</div>
-                      </td>
-                      <td>{a.triggerSource}</td>
-                      <td className="muted">
-                        {a.activatedAt.slice(0, 19).replace('T', ' ')}
-                      </td>
-                      <td>
-                        {a.latestLocation ? (
-                          <a
-                            href={`https://www.openstreetmap.org/?mlat=${a.latestLocation.latitude}&mlon=${a.latestLocation.longitude}#map=16/${a.latestLocation.latitude}/${a.latestLocation.longitude}`}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="btn-small btn-cyan"
-                          >
-                            {a.latestLocation.latitude.toFixed(4)},{' '}
-                            {a.latestLocation.longitude.toFixed(4)}
-                          </a>
-                        ) : (
-                          <span className="muted">No GPS synced yet</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                  {alerts.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="empty-state">
-                        No recovery alerts recorded yet.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-
-        {tab === 'settings' && settings && (
-          <section className="table-panel">
-            <div className="panel-header">
-              <h2>One-Time License Fee, Trial Duration &amp; Payment Channels</h2>
-            </div>
-            <form onSubmit={handleSaveSettings} className="settings-form">
-              <div className="form-grid">
-                <label>
-                  Kenya One-Time Fee (KES)
-                  <input
-                    type="number"
-                    min={1}
-                    step="1"
-                    value={settings.feeKes}
-                    onChange={(e) =>
-                      setSettings({ ...settings, feeKes: Number(e.target.value) })
-                    }
-                    required
-                  />
-                </label>
-                <label>
-                  International One-Time Fee (USD $)
-                  <input
-                    type="number"
-                    min={0.5}
-                    step="0.5"
-                    value={settings.feeUsd}
-                    onChange={(e) =>
-                      setSettings({ ...settings, feeUsd: Number(e.target.value) })
-                    }
-                    required
-                  />
-                </label>
-                <label>
-                  Default Trial Duration (Days)
-                  <input
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={settings.defaultTrialDays}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        defaultTrialDays: Number(e.target.value),
-                      })
-                    }
-                    required
-                  />
-                </label>
-                <label>
-                  M-Pesa Paybill / Buy Goods Till Number
-                  <input
-                    type="text"
-                    value={settings.mpesaPaybill}
-                    onChange={(e) =>
-                      setSettings({ ...settings, mpesaPaybill: e.target.value })
-                    }
-                    placeholder="e.g. 400200 or Till 123456"
-                  />
-                </label>
-                <label>
-                  M-Pesa Account Name / Reference
-                  <input
-                    type="text"
-                    value={settings.mpesaAccountName}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        mpesaAccountName: e.target.value,
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Optional International Payment URL (PayPal/Stripe/Flutterwave)
-                  <input
-                    type="url"
-                    value={settings.usdPaymentLink}
-                    onChange={(e) =>
-                      setSettings({
-                        ...settings,
-                        usdPaymentLink: e.target.value,
-                      })
-                    }
-                    placeholder="https://..."
-                  />
-                </label>
-              </div>
-              <label>
-                M-Pesa Payment Instructions (shown in Android app)
-                <textarea
-                  rows={3}
-                  value={settings.mpesaInstructions}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      mpesaInstructions: e.target.value,
-                    })
-                  }
-                />
-              </label>
-              <label>
-                Direct Money Transfer / Bank / International USD Instructions
-                <textarea
-                  rows={3}
-                  value={settings.bankTransferInstructions}
-                  onChange={(e) =>
-                    setSettings({
-                      ...settings,
-                      bankTransferInstructions: e.target.value,
-                    })
-                  }
-                />
-              </label>
-              <div>
-                <button type="submit" className="btn-primary">
-                  Save Pricing &amp; Payment Settings
-                </button>
-              </div>
-            </form>
-          </section>
-        )}
-      </main>
-
-      {showCreateModal && (
-        <div className="modal-backdrop">
-          <div className="modal-card glass-panel">
-            <div className="panel-header">
-              <h2>Create Enrolled User</h2>
-              <button
-                type="button"
-                className="btn-small"
-                onClick={() => setShowCreateModal(false)}
-              >
-                Close
-              </button>
-            </div>
-            <form onSubmit={handleCreateUser} className="gate-form">
-              <label>
-                Full Name
-                <input
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                Email
-                <input
-                  type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  required
-                />
-              </label>
-              <label>
-                Phone Number (with country code or 07xx)
-                <input
-                  value={newPhone}
-                  onChange={(e) => setNewPhone(e.target.value)}
-                  placeholder="+254712345678"
-                  required
-                />
-              </label>
-              <div className="form-grid">
-                <label>
-                  Country Code
-                  <input
-                    value={newCountry}
-                    onChange={(e) => setNewCountry(e.target.value)}
-                    placeholder="KE"
-                    maxLength={8}
-                  />
-                </label>
-                <label>
-                  Initial License
-                  <select
-                    value={newLicense}
-                    onChange={(e) =>
-                      setNewLicense(
-                        e.target.value as 'UNPAID' | 'TRIAL_ACTIVE' | 'PAID_LIFETIME',
-                      )
-                    }
-                  >
-                    <option value="TRIAL_ACTIVE">Grant Trial Now</option>
-                    <option value="PAID_LIFETIME">Paid Lifetime</option>
-                    <option value="UNPAID">Unpaid (Requires Payment)</option>
-                  </select>
-                </label>
-              </div>
-              {newLicense === 'TRIAL_ACTIVE' && (
-                <label>
-                  Trial Duration (Days)
-                  <input
-                    type="number"
-                    min={1}
-                    max={365}
-                    value={newTrialDays}
-                    onChange={(e) => setNewTrialDays(Number(e.target.value))}
-                  />
-                </label>
-              )}
-              <label>
-                Temporary Password (min 6 chars)
-                <input
-                  type="password"
-                  minLength={6}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  required
-                />
-              </label>
-              <button type="submit" className="btn-primary">
-                Create User Account
-              </button>
-            </form>
-          </div>
+      {/* Quick Actions */}
+      {(!collapsed || isMobile) && canWrite && (
+        <div className="space-y-2 border-t border-slate-500/15 p-3">
+          <p className="px-1 text-[10px] font-semibold uppercase tracking-wider text-muted">
+            Quick Actions
+          </p>
+          <button
+            type="button"
+            onClick={() => {
+              setOpenEnrollOnDevices(true);
+              setSection('devices');
+              setMobileMenuOpen(false);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/10 py-2 text-xs font-semibold text-sky-400 hover:bg-sky-500/20"
+          >
+            <Smartphone className="h-3.5 w-3.5" /> Enroll New Device
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setSection('access');
+              setMobileMenuOpen(false);
+            }}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-blue-400/40 bg-blue-500/10 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500/20"
+          >
+            <KeyRound className="h-3.5 w-3.5" /> Case Auth / MFA
+          </button>
         </div>
       )}
+
+      {/* Footer */}
+      {(!collapsed || isMobile) && (
+        <div className="border-t border-slate-500/15 px-4 py-3 text-[10px] text-muted">
+          <p className="font-semibold">DMS v2.0.0</p>
+          <p>KK Dynamic Enterprise Solutions Ltd</p>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className="flex min-h-screen">
+      {/* Persistent Collapsible Desktop Sidebar */}
+      <aside
+        className={`glass-sidebar sticky top-0 hidden h-screen shrink-0 transition-all duration-200 lg:block ${
+          collapsed ? 'w-20' : 'w-64'
+        }`}
+      >
+        {renderSidebarContent(false)}
+      </aside>
+
+      {/* Responsive Mobile Navigation Drawer */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 flex lg:hidden">
+          <div className="glass-sidebar h-full w-64 shadow-2xl">
+            {renderSidebarContent(true)}
+          </div>
+          <div
+            className="flex-1 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex min-w-0 flex-1 flex-col">
+        {/* Fixed Top Navigation Bar */}
+        <header className="glass-topbar sticky top-0 z-30 flex h-16 items-center justify-between gap-3 px-4 lg:px-6">
+          <div className="flex items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="rounded-lg border border-slate-500/20 p-2 lg:hidden"
+              aria-label="Open navigation"
+            >
+              <Menu className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              className="hidden rounded-lg border border-slate-500/20 p-2 text-muted hover:text-white lg:inline-flex"
+              aria-label="Toggle sidebar"
+            >
+              {collapsed ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
+            </button>
+
+            {/* Breadcrumbs */}
+            <div className="hidden items-center gap-1.5 text-xs sm:flex">
+              <span className="text-muted">Portal</span>
+              <ChevronRight className="h-3.5 w-3.5 text-muted" />
+              <span className="font-semibold">{SECTION_LABELS[section]}</span>
+            </div>
+          </div>
+
+          {/* Global Search */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (globalSearch.trim()) setSection('devices');
+            }}
+            className="relative hidden max-w-md flex-1 md:block"
+          >
+            <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-muted" />
+            <input
+              value={globalSearch}
+              onChange={(e) => setGlobalSearch(e.target.value)}
+              placeholder="Search device, incident or location..."
+              className="field-input w-full pl-9 text-xs"
+            />
+          </form>
+
+          {/* Right Utilities: Notifications, Theme Selector, Admin Profile */}
+          <div className="flex items-center gap-2">
+            {/* Notifications */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowNotif((v) => !v);
+                  setShowProfileMenu(false);
+                }}
+                className="relative rounded-lg border border-slate-500/20 p-2 hover:bg-white/5"
+                aria-label="Notifications"
+              >
+                <Bell className="h-4 w-4" />
+                {notifCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-bold text-white">
+                    {notifCount}
+                  </span>
+                )}
+              </button>
+              {showNotif && (
+                <div className="glass-card absolute right-0 mt-2 w-72 space-y-2 p-3 text-xs shadow-2xl">
+                  <p className="font-semibold">Operational Alerts</p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection('incidents');
+                      setShowNotif(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg bg-slate-900/40 p-2 hover:bg-white/10"
+                  >
+                    <span>Active Lost Mode Incidents</span>
+                    <span className="font-mono font-bold text-red-400">
+                      {dashboard?.kpis.activeIncidents ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection('users-billing');
+                      setShowNotif(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg bg-slate-900/40 p-2 hover:bg-white/10"
+                  >
+                    <span>Pending Trial Requests</span>
+                    <span className="font-mono font-bold text-amber-400">
+                      {dashboard?.kpis.pendingTrials ?? 0}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection('users-billing');
+                      setShowNotif(false);
+                    }}
+                    className="flex w-full items-center justify-between rounded-lg bg-slate-900/40 p-2 hover:bg-white/10"
+                  >
+                    <span>Pending M-Pesa / Transfers</span>
+                    <span className="font-mono font-bold text-sky-400">
+                      {dashboard?.kpis.pendingPayments ?? 0}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Theme Selector */}
+            <div className="hidden items-center rounded-lg border border-slate-500/20 p-0.5 sm:flex">
+              {(
+                [
+                  ['dark', Moon],
+                  ['light', Sun],
+                  ['system', Monitor],
+                ] as const
+              ).map(([m, Icon]) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setTheme(m)}
+                  title={`Theme: ${m}`}
+                  className={`rounded-md p-1.5 ${
+                    theme === m ? 'bg-primary text-white' : 'text-muted hover:text-white'
+                  }`}
+                >
+                  <Icon className="h-3.5 w-3.5" />
+                </button>
+              ))}
+            </div>
+
+            {/* Admin Profile */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowProfileMenu((v) => !v);
+                  setShowNotif(false);
+                }}
+                className="flex items-center gap-2 rounded-xl border border-slate-500/20 px-2.5 py-1.5 text-left hover:bg-white/5"
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-white">
+                  {(adminUser.fullName || adminUser.email).slice(0, 1).toUpperCase()}
+                </span>
+                <div className="hidden sm:block">
+                  <p className="max-w-[110px] truncate text-xs font-semibold leading-tight">
+                    {adminUser.fullName || 'Admin'}
+                  </p>
+                  <p className="text-[10px] text-muted">{staffRole.replace('_', ' ')}</p>
+                </div>
+              </button>
+              {showProfileMenu && (
+                <div className="glass-card absolute right-0 mt-2 w-56 space-y-2 p-3 text-xs shadow-2xl">
+                  <div className="border-b border-slate-500/15 pb-2">
+                    <p className="truncate font-semibold">{adminUser.email}</p>
+                    <p className="text-[10px] text-sky-400">
+                      Role: {staffRole.replace('_', ' ')} &bull; MFA:{' '}
+                      {adminUser.mfaEnabled ? 'On' : 'Off'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSection('access');
+                      setShowProfileMenu(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg p-2 hover:bg-white/10"
+                  >
+                    <Shield className="h-3.5 w-3.5 text-sky-400" /> MFA &amp; Sessions
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void enterpriseApi.logout(token).catch(() => undefined);
+                      onSignOut();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg p-2 text-red-400 hover:bg-red-500/10"
+                  >
+                    <LogOut className="h-3.5 w-3.5" /> Sign Out
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-6">
+          {toast && (
+            <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-300">
+              {toast}
+            </div>
+          )}
+
+          {section === 'dashboard' && dashboard && (
+            <DashboardModule
+              data={dashboard}
+              periodDays={periodDays}
+              onChangePeriod={setPeriodDays}
+              onNavigate={(s) => setSection(s as SectionKey)}
+              onOpenDevice={openDevice}
+              onQuickReport={handleQuickReport}
+            />
+          )}
+
+          {section === 'devices' && (
+            <DevicesRegistryView
+              token={token}
+              canWrite={canWrite}
+              globalSearch={globalSearch}
+              openEnrollOnMount={openEnrollOnDevices}
+              onConsumedEnroll={() => setOpenEnrollOnDevices(false)}
+              onSelectDevice={openDevice}
+              onExportInventory={() => void handleQuickReport('device_inventory', 'xlsx')}
+              onNotify={notify}
+            />
+          )}
+
+          {section === 'device-details' && selectedDeviceId && (
+            <DeviceDetailsView
+              token={token}
+              deviceId={selectedDeviceId}
+              isSuperAdmin={isSuperAdmin}
+              onBack={() => setSection('devices')}
+              onNotify={notify}
+            />
+          )}
+
+          {section === 'incidents' && (
+            <IncidentsView
+              token={token}
+              canWrite={canWrite}
+              onOpenDevice={openDevice}
+              onNotify={notify}
+            />
+          )}
+
+          {section === 'map' && (
+            <RecoveryMapAndHistoryView
+              token={token}
+              mode="map"
+              onOpenDevice={openDevice}
+            />
+          )}
+
+          {section === 'locations' && (
+            <RecoveryMapAndHistoryView
+              token={token}
+              mode="history"
+              onOpenDevice={openDevice}
+            />
+          )}
+
+          {section === 'security-events' && (
+            <SecurityEventsAndSyncView token={token} mode="security" />
+          )}
+
+          {section === 'sync' && (
+            <SecurityEventsAndSyncView token={token} mode="sync" />
+          )}
+
+          {section === 'users-billing' && (
+            <UsersAndBillingView token={token} canWrite={canWrite} onNotify={notify} />
+          )}
+
+          {section === 'reports' && <ReportsView token={token} onNotify={notify} />}
+
+          {section === 'access' && (
+            <StaffAccessView token={token} currentUser={adminUser} onNotify={notify} />
+          )}
+
+          {section === 'health' && <SystemHealthView token={token} />}
+
+          {section === 'settings' && (
+            <SystemSettingsView token={token} isSuperAdmin={isSuperAdmin} onNotify={notify} />
+          )}
+        </main>
+      </div>
     </div>
   );
 };

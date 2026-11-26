@@ -1,6 +1,18 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import {
+  Battery,
+  Clock,
+  Copy,
+  ExternalLink,
+  LogOut,
+  MapPin,
+  RefreshCw,
+  ShieldCheck,
+  Smartphone,
+} from 'lucide-react';
+import { LocationRecordItem } from '../api/enterpriseApi';
 import { portalApi } from '../api/portalApi';
-import { RecoveryMap } from '../components/RecoveryMap';
+import { EnterpriseMap } from '../components/EnterpriseMap';
 import {
   DeviceOverview,
   IncidentSummary,
@@ -8,465 +20,243 @@ import {
   PortalSession,
 } from '../types/recovery';
 
-type RangePreset = '1h' | '6h' | '24h' | '7d' | 'custom';
-
-interface PortalDashboardProps {
+interface Props {
   session: PortalSession;
   onSignOut: () => void;
 }
 
-export const PortalDashboard: React.FC<PortalDashboardProps> = ({
-  session,
-  onSignOut,
-}) => {
-  const [overview, setOverview] = useState<DeviceOverview | null>(null);
+/**
+ * Account-Free Device Owner Recovery Portal Dashboard.
+ * Strict single-device isolation: never exposes other devices, admin tools,
+ * or any remote activation, deactivation, microphone, or camera controls.
+ */
+export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
+  const [summary, setSummary] = useState<DeviceOverview | null>(null);
   const [locations, setLocations] = useState<LocationPoint[]>([]);
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
-  const [selectedPoint, setSelectedPoint] = useState<LocationPoint | null>(null);
-  const [range, setRange] = useState<RangePreset>('24h');
-  const [customFrom, setCustomFrom] = useState('');
-  const [customTo, setCustomTo] = useState('');
-  const [selectedIncidentId, setSelectedIncidentId] = useState<string>('');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [copyFeedback, setCopyFeedback] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
 
-  const computeTimeWindow = useCallback((): { from?: string; to?: string } => {
-    const now = Date.now();
-    if (range === 'custom') {
-      return {
-        from: customFrom ? new Date(customFrom).toISOString() : undefined,
-        to: customTo ? new Date(customTo).toISOString() : undefined,
-      };
-    }
-    const hoursMap: Record<Exclude<RangePreset, 'custom'>, number> = {
-      '1h': 1,
-      '6h': 6,
-      '24h': 24,
-      '7d': 168,
-    };
-    return {
-      from: new Date(now - hoursMap[range] * 3600_000).toISOString(),
-      to: new Date(now).toISOString(),
-    };
-  }, [range, customFrom, customTo]);
+  const deviceId = session.device.appDeviceId;
 
-  const loadData = useCallback(async () => {
+  const load = async () => {
     setLoading(true);
-    setError(null);
     try {
-      const windowParams = computeTimeWindow();
-      const [ov, locRes, incRes] = await Promise.all([
+      const [sum, locs, incs] = await Promise.all([
         portalApi.getDeviceOverview(session.sessionToken),
-        portalApi.getLocations(session.sessionToken, {
-          ...windowParams,
-          incidentId: selectedIncidentId || undefined,
-          limit: 500,
-        }),
+        portalApi.getLocations(session.sessionToken, { limit: 200 }),
         portalApi.getIncidents(session.sessionToken),
       ]);
-      setOverview(ov);
-      setLocations(locRes.records);
-      setIncidents(incRes.incidents);
-      if (locRes.records.length > 0) {
-        setSelectedPoint(locRes.records[0]);
-      } else {
-        setSelectedPoint(null);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load recovery data.');
+      setSummary(sum);
+      setLocations(locs.records);
+      setIncidents(incs.incidents);
     } finally {
       setLoading(false);
     }
-  }, [session.sessionToken, computeTimeWindow, selectedIncidentId]);
+  };
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    void load();
+  }, [session.sessionToken]);
 
-  const handleCopyCoords = async (lat: number, lng: number) => {
-    const text = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopyFeedback(`Copied ${text}`);
-      setTimeout(() => setCopyFeedback(null), 2500);
-    } catch {
-      setCopyFeedback(text);
-    }
-  };
+  const mapLocations: LocationRecordItem[] = locations.map((l) => {
+    const ageMs = Date.now() - new Date(l.recordedAt).getTime();
+    return {
+      id: l.id,
+      deviceId,
+      incidentId: l.incidentId ?? null,
+      clientRecordId: l.clientRecordId ?? l.id,
+      preciseAuthorized: true,
+      latitude: l.latitude,
+      longitude: l.longitude,
+      approximateLabel: `${l.latitude.toFixed(5)}, ${l.longitude.toFixed(5)}`,
+      accuracyMeters: l.accuracyMeters,
+      altitudeMeters: l.altitudeMeters ?? null,
+      speedMps: l.speedMps ?? null,
+      provider: l.provider,
+      batteryPercent: l.batteryPercent ?? null,
+      connectivityStatus: l.connectivityStatus ?? null,
+      recordedAt: l.recordedAt,
+      uploadedAt: l.uploadedAt,
+      freshness: ageMs <= 15 * 60_000 ? 'RECENT' : 'HISTORICAL',
+      ageMinutes: Math.max(0, Math.round(ageMs / 60_000)),
+      device: {
+        id: deviceId,
+        appDeviceId: deviceId,
+        nickname: summary?.device.nickname ?? session.device.nickname,
+        manufacturer: summary?.device.manufacturer ?? null,
+        model: summary?.device.model ?? null,
+      },
+      incidentStatus: summary?.activeIncident ? 'ACTIVE' : 'RECOVERED',
+    };
+  });
 
-  const handleLogout = async () => {
-    try {
-      await portalApi.logout(session.sessionToken);
-    } catch {
-      // continue local cleanup
-    }
-    onSignOut();
-  };
-
-  const latest = selectedPoint ?? overview?.lastKnownLocation ?? null;
+  const latest = mapLocations[0] ?? null;
 
   return (
-    <div className="portal-shell">
-      <header className="portal-topbar">
-        <div className="topbar-brand">
-          <img src="/logo.png" alt="Mulika Mwizi Logo" className="topbar-logo" />
+    <div className="min-h-screen">
+      <header className="glass-topbar sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
+        <div className="flex items-center gap-3">
+          <img src="/logo.png" alt="Mulika Mwizi" className="h-9 w-9 rounded-lg object-contain" />
           <div>
-            <div className="topbar-title">Mulika Mwizi</div>
-            <div className="topbar-sub">
-              Read-Only Recovery Portal &bull;{' '}
-              {overview?.device.nickname || session.device.appDeviceId}
-            </div>
+            <p className="text-sm font-bold">Mulika Mwizi — Owner Recovery View</p>
+            <p className="font-mono text-[11px] text-muted">Device: {deviceId}</p>
           </div>
         </div>
-        <div className="topbar-actions">
-          <span className="pill-readonly">READ-ONLY MODE</span>
-          <button type="button" className="btn-secondary" onClick={loadData}>
-            Refresh
+        <div className="flex items-center gap-2">
+          <span className="hidden rounded-full border border-sky-400/35 bg-sky-500/10 px-3 py-1 text-[11px] font-semibold text-sky-400 sm:inline-flex">
+            READ-ONLY OWNER PORTAL
+          </span>
+          <button
+            type="button"
+            onClick={() => void load()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-500/25 px-3 py-1.5 text-xs hover:bg-white/5"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh
           </button>
-          <button type="button" className="btn-outline" onClick={handleLogout}>
-            Sign Out
+          <button
+            type="button"
+            onClick={() => {
+              void portalApi.logout(session.sessionToken).catch(() => undefined);
+              onSignOut();
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-red-400/40 px-3 py-1.5 text-xs text-red-400 hover:bg-red-500/10"
+          >
+            <LogOut className="h-3.5 w-3.5" /> Sign Out
           </button>
         </div>
       </header>
 
-      <main className="portal-main">
-        {error && <div className="error-box">{error}</div>}
+      <main className="mx-auto max-w-6xl space-y-5 p-4 lg:p-6">
+        <div className="glass-card flex items-start gap-3 border-blue-500/30 p-3.5 text-xs">
+          <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+          <p className="text-muted">
+            This portal is strictly read-only. To activate or deactivate Lost Mode on your phone, send your authenticated SMS command from any mobile phone.
+          </p>
+        </div>
 
-        <section className="notice-strip">
-          Remote device commands are disabled by design. Use authenticated SMS from any mobile
-          phone to activate or deactivate Lost Mode. Historical coordinates never imply current
-          online reachability.
-        </section>
-
-        <section className="summary-grid">
-          <article className="metric-card">
-            <span className="metric-label">Device Identity</span>
-            <strong className="metric-value mono">
-              {overview?.device.nickname ?? overview?.device.appDeviceId ?? 'Loading...'}
-            </strong>
-            <span className="metric-meta">
-              {overview?.device.manufacturer} {overview?.device.model} &bull; Android{' '}
-              {overview?.device.androidVersion ?? 'Unknown'}
-            </span>
-          </article>
-
-          <article className="metric-card">
-            <span className="metric-label">Recovery Incident Status</span>
-            <strong
-              className={`metric-value ${
-                overview?.activeIncident ? 'status-red' : 'status-green'
+        {/* Device Overview Cards */}
+        <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="glass-card p-4 text-xs">
+            <p className="flex items-center gap-1.5 text-muted">
+              <Smartphone className="h-3.5 w-3.5 text-sky-400" /> Device
+            </p>
+            <p className="mt-1 font-semibold">
+              {summary?.device.manufacturer ?? 'Android'} {summary?.device.model ?? ''}
+            </p>
+            <p className="text-[11px] text-muted">{summary?.device.nickname ?? deviceId}</p>
+          </div>
+          <div className="glass-card p-4 text-xs">
+            <p className="flex items-center gap-1.5 text-muted">
+              <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" /> Recovery State
+            </p>
+            <p
+              className={`mt-1 text-base font-bold ${
+                summary?.activeIncident ? 'text-red-400' : 'text-emerald-400'
               }`}
             >
-              {overview?.activeIncident
-                ? `ACTIVE (${overview.activeIncident.status})`
-                : 'No Active Lost Mode Incident'}
-            </strong>
-            <span className="metric-meta">
-              Total recorded incidents: {overview?.incidentCount ?? 0}
-            </span>
-          </article>
-
-          <article className="metric-card">
-            <span className="metric-label">Last Reported Battery</span>
-            <strong className="metric-value">
-              {overview?.latestStatus?.batteryPercent != null
-                ? `${overview.latestStatus.batteryPercent}%`
-                : latest?.batteryPercent != null
-                  ? `${latest.batteryPercent}%`
-                  : 'Unavailable'}
-            </strong>
-            <span className="metric-meta">
-              {overview?.latestStatus
-                ? `${overview.latestStatus.freshness} • ${new Date(
-                    overview.latestStatus.recordedAt,
-                  ).toLocaleString()}`
-                : 'No status telemetry synchronized yet'}
-            </span>
-          </article>
-
-          <article className="metric-card">
-            <span className="metric-label">Last Successful Sync</span>
-            <strong className="metric-value">
-              {overview?.device.lastSyncAt
-                ? new Date(overview.device.lastSyncAt).toLocaleString()
-                : 'Never synchronized'}
-            </strong>
-            <span className="metric-meta">
-              Session expires {new Date(session.expiresAt).toLocaleTimeString()}
-            </span>
-          </article>
-        </section>
-
-        <section className="filter-bar">
-          <div className="filter-group">
-            <span>Time Window:</span>
-            {(['1h', '6h', '24h', '7d', 'custom'] as RangePreset[]).map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className={range === preset ? 'chip active' : 'chip'}
-                onClick={() => setRange(preset)}
-              >
-                {preset === '1h'
-                  ? 'Last Hour'
-                  : preset === '6h'
-                    ? 'Last 6 Hours'
-                    : preset === '24h'
-                      ? 'Last 24 Hours'
-                      : preset === '7d'
-                        ? 'Last 7 Days'
-                        : 'Custom'}
-              </button>
-            ))}
+              {summary?.activeIncident ? 'LOST MODE ACTIVE' : 'NORMAL / RECOVERED'}
+            </p>
           </div>
-
-          {range === 'custom' && (
-            <div className="filter-group">
-              <input
-                type="datetime-local"
-                value={customFrom}
-                onChange={(e) => setCustomFrom(e.target.value)}
-                aria-label="From date"
-              />
-              <span>to</span>
-              <input
-                type="datetime-local"
-                value={customTo}
-                onChange={(e) => setCustomTo(e.target.value)}
-                aria-label="To date"
-              />
-            </div>
-          )}
-
-          <div className="filter-group">
-            <label htmlFor="incident-select">Incident:</label>
-            <select
-              id="incident-select"
-              value={selectedIncidentId}
-              onChange={(e) => setSelectedIncidentId(e.target.value)}
-            >
-              <option value="">All Recovery Records</option>
-              {incidents.map((inc) => (
-                <option key={inc.id} value={inc.id}>
-                  {inc.clientIncidentId} ({inc.status} — {inc.locationCount} fixes)
-                </option>
-              ))}
-            </select>
+          <div className="glass-card p-4 text-xs">
+            <p className="flex items-center gap-1.5 text-muted">
+              <Battery className="h-3.5 w-3.5 text-emerald-400" /> Last Battery
+            </p>
+            <p className="mt-1 text-base font-bold">
+              {summary?.latestStatus?.batteryPercent !== null &&
+              summary?.latestStatus?.batteryPercent !== undefined
+                ? `${summary.latestStatus.batteryPercent}%`
+                : 'Not reported'}
+            </p>
+          </div>
+          <div className="glass-card p-4 text-xs">
+            <p className="flex items-center gap-1.5 text-muted">
+              <Clock className="h-3.5 w-3.5 text-sky-400" /> Last Sync
+            </p>
+            <p className="mt-1 font-medium">
+              {summary?.device.lastSyncAt
+                ? new Date(summary.device.lastSyncAt).toLocaleString()
+                : 'No sync received yet'}
+            </p>
           </div>
         </section>
 
-        <section className="workspace-grid">
-          <div className="map-panel">
-            <div className="panel-header">
-              <h2>Recovery Location Map</h2>
-              <span className="muted">
-                {loading ? 'Loading records...' : `${locations.length} location fix(es) shown`}
-              </span>
-            </div>
-            <RecoveryMap
-              locations={locations}
-              selectedId={selectedPoint?.id ?? null}
-              onSelect={setSelectedPoint}
-            />
+        {/* Map + Last Known Location */}
+        <section className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+          <div className="glass-card p-4 lg:col-span-2">
+            <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+              <MapPin className="h-4 w-4 text-sky-400" /> Movement History &amp; Route Playback ({mapLocations.length} pts)
+            </h2>
+            <EnterpriseMap locations={mapLocations} heightClass="h-96" showPlayback allowFullscreen />
           </div>
 
-          <aside className="detail-panel">
-            <div className="panel-header">
-              <h2>Selected Location Details</h2>
-              {latest && (
+          <div className="glass-card space-y-4 p-4 text-xs">
+            <h2 className="text-sm font-semibold">Last Known Location</h2>
+            {latest ? (
+              <>
                 <span
-                  className={`badge ${
-                    latest.freshness === 'RECENT' ? 'badge-recent' : 'badge-historical'
+                  className={`inline-flex rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+                    latest.freshness === 'RECENT'
+                      ? 'bg-red-500/20 text-red-400'
+                      : 'bg-amber-500/20 text-amber-400'
                   }`}
                 >
-                  {latest.freshness}
+                  {latest.freshness === 'RECENT'
+                    ? `Recent (${latest.ageMinutes}m ago)`
+                    : `Historical (${latest.ageMinutes}m ago — NOT live)`}
                 </span>
-              )}
-            </div>
-
-            {latest ? (
-              <div className="detail-body">
-                <dl className="kv-list">
-                  <div>
-                    <dt>Coordinates</dt>
-                    <dd className="mono">
-                      {latest.latitude.toFixed(6)}, {latest.longitude.toFixed(6)}
-                    </dd>
-                  </div>
-                  <div>
-                    <dt>Horizontal Accuracy</dt>
-                    <dd>&plusmn;{Math.round(latest.accuracyMeters)} meters</dd>
-                  </div>
-                  <div>
-                    <dt>Recorded Timestamp</dt>
-                    <dd>{new Date(latest.recordedAt).toLocaleString()}</dd>
-                  </div>
-                  <div>
-                    <dt>Uploaded Timestamp</dt>
-                    <dd>{new Date(latest.uploadedAt).toLocaleString()}</dd>
-                  </div>
-                  <div>
-                    <dt>Location Provider</dt>
-                    <dd>{latest.provider.toUpperCase()}</dd>
-                  </div>
-                  <div>
-                    <dt>Battery / Network</dt>
-                    <dd>
-                      {latest.batteryPercent != null ? `${latest.batteryPercent}%` : 'N/A'} &bull;{' '}
-                      {latest.connectivityStatus ?? 'Unknown'}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="action-row">
+                <div className="space-y-2 rounded-xl border border-slate-500/20 bg-slate-900/30 p-3 font-mono">
+                  <p>Lat: {latest.latitude!.toFixed(6)}</p>
+                  <p>Lng: {latest.longitude!.toFixed(6)}</p>
+                  <p>Accuracy: ±{Math.round(latest.accuracyMeters)}m</p>
+                  <p>Recorded: {new Date(latest.recordedAt).toLocaleString()}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    className="btn-primary"
-                    onClick={() => handleCopyCoords(latest.latitude, latest.longitude)}
+                    onClick={() => {
+                      navigator.clipboard.writeText(`${latest.latitude}, ${latest.longitude}`);
+                      setCopied(true);
+                      window.setTimeout(() => setCopied(false), 2500);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3 py-2 font-semibold text-white"
                   >
-                    Copy Coordinates
+                    <Copy className="h-3.5 w-3.5" /> {copied ? 'Copied' : 'Copy Coordinates'}
                   </button>
                   <a
-                    className="btn-secondary"
-                    href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=17/${latest.latitude}/${latest.longitude}`}
+                    href={`https://www.openstreetmap.org/?mlat=${latest.latitude}&mlon=${latest.longitude}#map=16/${latest.latitude}/${latest.longitude}`}
                     target="_blank"
-                    rel="noopener noreferrer"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 px-3 py-2 font-semibold text-sky-400"
                   >
-                    Open in Maps
+                    <ExternalLink className="h-3.5 w-3.5" /> OpenStreetMap
                   </a>
                 </div>
-                {copyFeedback && <div className="copy-toast">{copyFeedback}</div>}
-              </div>
+              </>
             ) : (
-              <p className="empty-state">
-                No synchronized location fixes found for the selected filter window.
-              </p>
+              <p className="text-muted">No recovery GPS locations uploaded yet.</p>
             )}
-          </aside>
-        </section>
 
-        <section className="table-panel">
-          <div className="panel-header">
-            <h2>Recovery Incidents &amp; Downloadable Reports</h2>
-          </div>
-          {incidents.length === 0 ? (
-            <p className="empty-state">No recovery incidents have been synchronized yet.</p>
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Incident ID</th>
-                    <th>Status</th>
-                    <th>Activated</th>
-                    <th>Recovered</th>
-                    <th>Fixes</th>
-                    <th>Reports</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {incidents.map((inc) => (
-                    <tr key={inc.id}>
-                      <td className="mono">{inc.clientIncidentId}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            inc.status === 'ACTIVE' ? 'badge-recent' : 'badge-historical'
-                          }`}
-                        >
-                          {inc.status}
-                        </span>
-                      </td>
-                      <td>{new Date(inc.activatedAt).toLocaleString()}</td>
-                      <td>
-                        {inc.recoveredAt ? new Date(inc.recoveredAt).toLocaleString() : '—'}
-                      </td>
-                      <td>{inc.locationCount}</td>
-                      <td className="report-actions">
-                        <button
-                          type="button"
-                          className="btn-small"
-                          onClick={() =>
-                            portalApi.downloadIncidentReport(
-                              session.sessionToken,
-                              inc.id,
-                              'json',
-                            )
-                          }
-                        >
-                          JSON
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-small"
-                          onClick={() =>
-                            portalApi.downloadIncidentReport(
-                              session.sessionToken,
-                              inc.id,
-                              'csv',
-                            )
-                          }
-                        >
-                          CSV
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="border-t border-slate-500/15 pt-3">
+              <h3 className="mb-2 text-xs font-semibold">Recovery Timeline ({incidents.length})</h3>
+              <div className="max-h-44 space-y-2 overflow-y-auto">
+                {incidents.map((inc) => (
+                  <div key={inc.id} className="rounded-lg border border-slate-500/15 p-2">
+                    <div className="flex justify-between">
+                      <span className="font-mono font-semibold">{inc.clientIncidentId}</span>
+                      <span className="text-[10px] text-sky-400">{inc.status}</span>
+                    </div>
+                    <p className="text-[10px] text-muted">
+                      Activated: {new Date(inc.activatedAt).toLocaleString()}
+                    </p>
+                  </div>
+                ))}
+                {incidents.length === 0 && (
+                  <p className="text-muted">No recovery incidents recorded.</p>
+                )}
+              </div>
             </div>
-          )}
-        </section>
-
-        <section className="table-panel">
-          <div className="panel-header">
-            <h2>Location History Log</h2>
           </div>
-          {locations.length === 0 ? (
-            <p className="empty-state">No location records in this time range.</p>
-          ) : (
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Recorded At</th>
-                    <th>Freshness</th>
-                    <th>Latitude</th>
-                    <th>Longitude</th>
-                    <th>Accuracy</th>
-                    <th>Battery</th>
-                    <th>Provider</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {locations.map((loc) => (
-                    <tr
-                      key={loc.id}
-                      className={selectedPoint?.id === loc.id ? 'selected-row' : ''}
-                      onClick={() => setSelectedPoint(loc)}
-                    >
-                      <td>{new Date(loc.recordedAt).toLocaleString()}</td>
-                      <td>
-                        <span
-                          className={`badge ${
-                            loc.freshness === 'RECENT' ? 'badge-recent' : 'badge-historical'
-                          }`}
-                        >
-                          {loc.freshness}
-                        </span>
-                      </td>
-                      <td className="mono">{loc.latitude.toFixed(6)}</td>
-                      <td className="mono">{loc.longitude.toFixed(6)}</td>
-                      <td>&plusmn;{Math.round(loc.accuracyMeters)} m</td>
-                      <td>{loc.batteryPercent != null ? `${loc.batteryPercent}%` : '—'}</td>
-                      <td>{loc.provider}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
         </section>
       </main>
     </div>

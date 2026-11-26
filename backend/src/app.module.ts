@@ -9,6 +9,7 @@ import { AuthModule } from './modules/auth/auth.module';
 import { AuthFutureModule } from './modules/auth-future/auth-future.module';
 import { BillingModule } from './modules/billing/billing.module';
 import { EnrollmentModule } from './modules/enrollment/enrollment.module';
+import { EnterpriseOpsModule } from './modules/enterprise-ops/enterprise-ops.module';
 import { HealthModule } from './modules/health/health.module';
 import { PortalModule } from './modules/portal/portal.module';
 import { SyncModule } from './modules/sync/sync.module';
@@ -22,6 +23,7 @@ import { PrismaModule } from './prisma/prisma.module';
     AuthModule,
     BillingModule,
     AdminModule,
+    EnterpriseOpsModule,
     EnrollmentModule,
     SyncModule,
     PortalModule,

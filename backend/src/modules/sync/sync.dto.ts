@@ -125,8 +125,50 @@ export class SyncStatusDto {
   @Length(1, 40)
   appVersion?: string;
 
+  @IsOptional()
+  capabilityReport?: Record<string, unknown>;
+
   @IsDateString()
   recordedAt!: string;
+}
+
+export class SecurityEventItemDto {
+  @IsString()
+  @Length(4, 64)
+  clientEventId!: string;
+
+  @IsString()
+  @Length(2, 64)
+  category!: string;
+
+  @IsString()
+  @Length(2, 40)
+  outcome!: string;
+
+  @IsString()
+  @Length(1, 500)
+  details!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(4, 64)
+  incidentRef?: string;
+
+  @IsDateString()
+  recordedAt!: string;
+}
+
+export class SyncSecurityEventsBatchDto {
+  @IsString()
+  @Length(6, 64)
+  batchId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(100)
+  @ValidateNested({ each: true })
+  @Type(() => SecurityEventItemDto)
+  events!: SecurityEventItemDto[];
 }
 
 export class SyncIncidentDto {

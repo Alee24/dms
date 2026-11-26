@@ -8,6 +8,7 @@ import { RateLimit } from '../../common/guards/rate-limit.guard';
 import {
   SyncIncidentDto,
   SyncLocationsBatchDto,
+  SyncSecurityEventsBatchDto,
   SyncStatusDto,
 } from './sync.dto';
 import { SyncService } from './sync.service';
@@ -50,5 +51,18 @@ export class SyncController {
     @Req() req: AuthenticatedDeviceRequest,
   ) {
     return this.syncService.upsertIncident(req.authenticatedDevice.id, dto);
+  }
+
+  @Post('security-events')
+  @RateLimit(60, 60_000)
+  @ApiOperation({
+    summary:
+      'Idempotent batch upload of sanitized device security events (never accepts SMS secrets or personal message text)',
+  })
+  syncSecurityEvents(
+    @Body() dto: SyncSecurityEventsBatchDto,
+    @Req() req: AuthenticatedDeviceRequest,
+  ) {
+    return this.syncService.ingestSecurityEventsBatch(req.authenticatedDevice.id, dto);
   }
 }

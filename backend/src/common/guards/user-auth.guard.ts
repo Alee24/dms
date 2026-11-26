@@ -3,9 +3,11 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  SetMetadata,
   UnauthorizedException,
 } from '@nestjs/common';
-import { User, UserRole } from '@prisma/client';
+import { Reflector } from '@nestjs/core';
+import { StaffRole, User, UserRole } from '@prisma/client';
 import { Request } from 'express';
 import { sha256Hex } from '../crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
@@ -14,6 +16,10 @@ export interface AuthenticatedUserRequest extends Request {
   authUser?: User;
   authSessionId?: string;
 }
+
+export const STAFF_ROLES_KEY = 'mulika_staff_roles';
+export const RequireStaffRoles = (...roles: StaffRole[]) =>
+  SetMetadata(STAFF_ROLES_KEY, roles);
 
 @Injectable()
 export class UserAuthGuard implements CanActivate {
@@ -57,11 +63,33 @@ export class UserAuthGuard implements CanActivate {
 
 @Injectable()
 export class AdminAuthGuard extends UserAuthGuard {
+  constructor(
+    prisma: PrismaService,
+    private readonly reflector: Reflector,
+  ) {
+    super(prisma);
+  }
+
   override async canActivate(context: ExecutionContext): Promise<boolean> {
     await super.canActivate(context);
     const req = context.switchToHttp().getRequest<AuthenticatedUserRequest>();
-    if (!req.authUser || req.authUser.role !== UserRole.ADMIN) {
+    const user = req.authUser;
+    if (!user || user.role !== UserRole.ADMIN) {
       throw new ForbiddenException('Administrator privileges required.');
+    }
+
+    const effectiveStaffRole: StaffRole = user.staffRole ?? StaffRole.SUPER_ADMIN;
+    const requiredRoles = this.reflector.getAllAndOverride<StaffRole[]>(
+      STAFF_ROLES_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
+    if (requiredRoles && requiredRoles.length > 0) {
+      if (!requiredRoles.includes(effectiveStaffRole)) {
+        throw new ForbiddenException(
+          `Role ${effectiveStaffRole} is not authorized for this action (requires: ${requiredRoles.join(', ')}).`,
+        );
+      }
     }
     return true;
   }

@@ -10,9 +10,11 @@ import {
   UseGuards,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
+import { StaffRole } from '@prisma/client';
 import {
   AdminAuthGuard,
   AuthenticatedUserRequest,
+  RequireStaffRoles,
 } from '../../common/guards/user-auth.guard';
 import {
   AdminCreateUserDto,
@@ -46,6 +48,7 @@ export class AdminController {
   }
 
   @Post('users')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN, StaffRole.SUPPORT_OFFICER)
   @ApiOperation({ summary: 'Create a user directly from the admin dashboard.' })
   createUser(
     @Req() req: AuthenticatedUserRequest,
@@ -55,6 +58,7 @@ export class AdminController {
   }
 
   @Patch('users/:id/trial')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN, StaffRole.SUPPORT_OFFICER)
   @ApiOperation({ summary: 'Grant a trial (e.g. 30 days) or revoke a user trial.' })
   grantTrial(
     @Req() req: AuthenticatedUserRequest,
@@ -65,6 +69,7 @@ export class AdminController {
   }
 
   @Patch('users/:id/license')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN, StaffRole.SUPPORT_OFFICER)
   @ApiOperation({ summary: 'Update a user license status (PAID_LIFETIME, UNPAID, SUSPENDED).' })
   updateLicense(
     @Req() req: AuthenticatedUserRequest,
@@ -81,6 +86,7 @@ export class AdminController {
   }
 
   @Post('payments/:id/approve')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN, StaffRole.SUPPORT_OFFICER)
   @ApiOperation({ summary: 'Approve a pending payment and activate lifetime license.' })
   approvePayment(
     @Req() req: AuthenticatedUserRequest,
@@ -90,6 +96,7 @@ export class AdminController {
   }
 
   @Post('payments/:id/reject')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN, StaffRole.SUPPORT_OFFICER)
   @ApiOperation({ summary: 'Reject a pending payment submission.' })
   rejectPayment(
     @Req() req: AuthenticatedUserRequest,
@@ -112,6 +119,7 @@ export class AdminController {
   }
 
   @Patch('settings/billing')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN)
   @ApiOperation({ summary: 'Update one-time fee (KES/USD), trial duration, M-Pesa & bank transfer details.' })
   updateBillingSettings(
     @Req() req: AuthenticatedUserRequest,

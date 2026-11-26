@@ -83,8 +83,20 @@ export class LoginUserDto {
 
   @IsOptional()
   @IsString()
+  @MaxLength(12)
+  totpCode?: string;
+
+  @IsOptional()
+  @IsString()
   @MaxLength(64)
   appDeviceId?: string;
+}
+
+export class VerifyTotpDto {
+  @IsString()
+  @MinLength(6)
+  @MaxLength(12)
+  code!: string;
 }
 
 export class LinkDeviceDto {
