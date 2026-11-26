@@ -80,11 +80,22 @@ echo "  API Port : 127.0.0.1:${API_PORT} (Docker -> Apache /api/)"
 echo "  Web Port : 127.0.0.1:${WEB_PORT} (Docker -> Apache /)"
 echo "=================================================================="
 
-# 3. Install base packages, Apache2, Certbot & curl
-echo "[1/7] Updating apt packages and installing Apache2 + Certbot..."
+# 3. Install base packages, Apache2, Certbot & curl (tolerate unrelated third-party apt repos on shared VPS)
+echo "[1/7] Checking base packages (Apache2, Certbot, curl, openssl)..."
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -y
-apt-get install -y ca-certificates curl gnupg lsb-release openssl apache2 certbot python3-certbot-apache
+MISSING_PKGS=()
+command -v curl >/dev/null 2>&1 || MISSING_PKGS+=(curl)
+command -v openssl >/dev/null 2>&1 || MISSING_PKGS+=(openssl)
+command -v apache2 >/dev/null 2>&1 || MISSING_PKGS+=(apache2)
+command -v certbot >/dev/null 2>&1 || MISSING_PKGS+=(certbot python3-certbot-apache)
+dpkg -s python3-certbot-apache >/dev/null 2>&1 || MISSING_PKGS+=(python3-certbot-apache)
+
+if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then
+  apt-get update -y --allow-releaseinfo-change || true
+  apt-get install -y ca-certificates gnupg lsb-release "${MISSING_PKGS[@]}"
+else
+  echo "      Apache2, Certbot, curl & openssl already installed."
+fi
 
 # 4. Install Docker Engine & Docker Compose plugin if missing
 if ! command -v docker >/dev/null 2>&1; then
@@ -95,12 +106,13 @@ if ! command -v docker >/dev/null 2>&1; then
   echo \
     "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/$(. /etc/os-release && echo "$ID") \
     $(. /etc/os-release && echo "$VERSION_CODENAME") stable" | tee /etc/apt/sources.list.d/docker.list > /dev/null
-  apt-get update -y
+  apt-get update -y --allow-releaseinfo-change || true
   apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
   systemctl enable --now docker
 else
   echo "[2/7] Docker already installed ($(docker --version))."
   if ! docker compose version >/dev/null 2>&1; then
+    apt-get update -y --allow-releaseinfo-change || true
     apt-get install -y docker-compose-plugin
   fi
   systemctl enable --now docker
