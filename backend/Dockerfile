@@ -18,4 +18,4 @@ COPY --from=builder --chown=dms:dms /app/dist ./dist
 COPY --from=builder --chown=dms:dms /app/prisma ./prisma
 USER dms
 EXPOSE 3000
-CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node dist/src/main.js"]
