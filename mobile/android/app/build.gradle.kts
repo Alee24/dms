@@ -15,6 +15,7 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "ke.co.kkdes.dms"
     compileSdk = flutter.compileSdkVersion
+    ndkVersion = flutter.ndkVersion
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

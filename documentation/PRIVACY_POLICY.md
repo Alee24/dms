@@ -30,13 +30,14 @@
 - **Device Administrator (`BIND_DEVICE_ADMIN`):** Locks the screen immediately when triggered.
 - **Display Over Apps & Full-Screen Intent:** Keeps the Alert Lock Screen visible and prevents volume lowering until unlocked.
 - **Unrestricted Battery Usage:** Keeps the alert active during recovery and after a device restart (Direct Boot).
+- **Camera & Flashlight (`CAMERA`, Alert Mode Only):** Inactive while idle. Exclusively while Alert Mode is active, flashes the rear camera torch on/off and captures front-camera recovery photos on activation, movement, or screen interaction for upload to your private Recovery Portal.
 - **Microphone (Optional):** Only used inside Voice Studio if you record a local announcement.
 
 ## 5. Information DMS Mulika Mwizi NEVER Collects or Uploads
 DMS Mulika Mwizi strictly **never** reads, retains, forwards, or uploads:
 - Unrelated personal SMS messages, WhatsApp chats, or emails.
 - Contacts, address book entries, or call history.
-- Photos, videos, covert camera images, or covert microphone audio.
+- Personal photo gallery, videos, idle/background camera captures, or covert microphone audio.
 - Browser history or unrelated app activity.
 
 ## 6. Your Rights & Data Deletion

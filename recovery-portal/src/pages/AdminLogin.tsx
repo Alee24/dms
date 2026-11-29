@@ -6,11 +6,13 @@ import { useTheme } from '../components/ThemeProvider';
 interface Props {
   onAdminAuthenticated: (token: string, user: StaffUser) => void;
   onSwitchToRecovery: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 export const AdminLogin: React.FC<Props> = ({
   onAdminAuthenticated,
   onSwitchToRecovery,
+  onNavigate,
 }) => {
   const { theme, setTheme } = useTheme();
   const [identifier, setIdentifier] = useState('');
@@ -170,6 +172,22 @@ export const AdminLogin: React.FC<Props> = ({
         <p className="mt-5 text-center text-[11px] text-muted">
           KK Dynamic Enterprise Solutions Ltd. &bull; mulika.kkdes.co.ke
         </p>
+
+        {onNavigate && (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-3 border-t border-slate-500/15 pt-3 text-[11px] text-muted">
+            <button type="button" onClick={() => onNavigate('/')} className="hover:text-sky-400">
+              Home
+            </button>
+            <span>&bull;</span>
+            <button type="button" onClick={() => onNavigate('/privacy')} className="hover:text-sky-400">
+              Privacy Policy
+            </button>
+            <span>&bull;</span>
+            <button type="button" onClick={() => onNavigate('/terms')} className="hover:text-sky-400">
+              Terms of Service
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

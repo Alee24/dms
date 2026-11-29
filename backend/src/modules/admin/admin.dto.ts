@@ -1,5 +1,7 @@
 import {
+  IsArray,
   IsBoolean,
+  IsDateString,
   IsEmail,
   IsIn,
   IsInt,
@@ -133,4 +135,92 @@ export class UpdateBillingSettingsDto {
   @IsString()
   @MaxLength(512)
   usdPaymentLink?: string;
+
+  @IsOptional()
+  @IsIn(['sandbox', 'production'])
+  mpesaEnv?: 'sandbox' | 'production';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  mpesaShortcode?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(32)
+  mpesaPartyB?: string;
+
+  @IsOptional()
+  @IsIn(['CustomerPayBillOnline', 'CustomerBuyGoodsOnline'])
+  mpesaTransactionType?: 'CustomerPayBillOnline' | 'CustomerBuyGoodsOnline';
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(512)
+  mpesaCallbackUrl?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  mpesaConsumerKey?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  mpesaConsumerSecret?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(256)
+  mpesaPasskey?: string;
+}
+
+export class BulkGrantLifetimeDto {
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  userIds?: string[];
+
+  @IsOptional()
+  @IsArray()
+  @IsString({ each: true })
+  identifiers?: string[];
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  note?: string;
+}
+
+export class CreateCouponDto {
+  @IsOptional()
+  @IsString()
+  @MinLength(3)
+  @MaxLength(48)
+  code?: string;
+
+  @IsOptional()
+  @IsIn(['LIFETIME', 'TRIAL_DAYS'])
+  benefitType?: 'LIFETIME' | 'TRIAL_DAYS';
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(3650)
+  durationDays?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(1000000)
+  maxUses?: number;
+
+  @IsOptional()
+  @IsDateString()
+  expiresAt?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  note?: string;
 }

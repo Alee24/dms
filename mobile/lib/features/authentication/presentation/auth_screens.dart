@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -42,6 +43,21 @@ class _FutureLoginScreenState extends ConsumerState<FutureLoginScreen> {
   final _passwordCtrl = TextEditingController();
   bool _loading = false;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(() async {
+      final savedIdent =
+          await ref.read(mulikaAccountRepositoryProvider).getLastIdentifier();
+      if (mounted &&
+          savedIdent != null &&
+          savedIdent.isNotEmpty &&
+          _identifierCtrl.text.isEmpty) {
+        _identifierCtrl.text = savedIdent;
+      }
+    });
+  }
 
   @override
   void dispose() {
@@ -408,7 +424,10 @@ class FutureAccountManagementScreen extends ConsumerStatefulWidget {
 class _FutureAccountManagementScreenState
     extends ConsumerState<FutureAccountManagementScreen> {
   bool _busy = false;
+  String? _activeCheckoutId;
   final _mpesaPhoneCtrl = TextEditingController();
+  final _couponCtrl = TextEditingController();
+  final _trialNoteCtrl = TextEditingController();
 
   @override
   void initState() {
@@ -425,12 +444,130 @@ class _FutureAccountManagementScreenState
   @override
   void dispose() {
     _mpesaPhoneCtrl.dispose();
+    _couponCtrl.dispose();
+    _trialNoteCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _showActivationSuccessDialog({
+    required String title,
+    required String message,
+  }) async {
+    if (!mounted) return;
+    HapticFeedback.heavyImpact();
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.verified_rounded, color: DmsColors.neonEmerald),
+            const SizedBox(width: 8),
+            Expanded(child: Text(title)),
+          ],
+        ),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              Navigator.pop(ctx);
+            },
+            child: const Text('Stay Here'),
+          ),
+          FilledButton(
+            onPressed: () {
+              HapticFeedback.mediumImpact();
+              Navigator.pop(ctx);
+              if (mounted) context.go('/home');
+            },
+            child: const Text('Go to Dashboard'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _redeemCoupon() async {
+    HapticFeedback.mediumImpact();
+    final code = _couponCtrl.text.trim();
+    if (code.length < 3) {
+      _notifyPopup(context, 'Enter a valid coupon code.', isError: true);
+      return;
+    }
+    setState(() => _busy = true);
+    try {
+      final msg = await ref
+          .read(mulikaAccountRepositoryProvider)
+          .redeemCoupon(code);
+      await ref.read(mulikaAccountStateProvider.notifier).refresh();
+      _couponCtrl.clear();
+      await _showActivationSuccessDialog(
+        title: 'Coupon Activated',
+        message: msg,
+      );
+    } catch (e) {
+      if (mounted) _notifyPopup(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _waitForMpesaConfirmation({
+    required String checkoutRequestId,
+    required String phoneNumber,
+    required num amount,
+  }) async {
+    if (!mounted) return;
+    final repo = ref.read(mulikaAccountRepositoryProvider);
+
+    String outcome = 'PENDING';
+    String outcomeMessage =
+        'Payment prompt sent to $phoneNumber. Tap "Verify Payment Status" after entering your M-Pesa PIN.';
+    String? receipt;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        return _MpesaVerificationDialog(
+          phoneNumber: phoneNumber,
+          amount: amount,
+          onPoll: () => repo.checkMpesaPaymentStatus(checkoutRequestId),
+          onFinished: (status, message, mpesaReceipt) {
+            outcome = status;
+            outcomeMessage = message;
+            receipt = mpesaReceipt;
+            if (dialogCtx.mounted) Navigator.of(dialogCtx).pop();
+          },
+        );
+      },
+    );
+
+    await ref.read(mulikaAccountStateProvider.notifier).refresh();
+    if (!mounted) return;
+
+    if (outcome == 'COMPLETED') {
+      _activeCheckoutId = null;
+      final receiptText = (receipt != null && receipt!.isNotEmpty)
+          ? '\n\nM-Pesa Receipt: $receipt'
+          : '';
+      await _showActivationSuccessDialog(
+        title: 'Payment Confirmed!',
+        message:
+            'Your M-Pesa payment was confirmed and your Lifetime Protection license is now active.$receiptText',
+      );
+    } else if (outcome == 'FAILED' || outcome == 'REJECTED') {
+      _activeCheckoutId = null;
+      _notifyPopup(context, outcomeMessage, isError: true);
+    } else {
+      _notifyPopup(context, outcomeMessage);
+    }
   }
 
   Future<void> _payWithMpesa() async {
     HapticFeedback.mediumImpact();
-    if (_mpesaPhoneCtrl.text.trim().length < 9) {
+    final phone = _mpesaPhoneCtrl.text.trim();
+    if (phone.length < 9) {
       _notifyPopup(context, 'Enter a valid Kenyan M-Pesa phone number.', isError: true);
       return;
     }
@@ -438,18 +575,34 @@ class _FutureAccountManagementScreenState
     try {
       final res = await ref
           .read(mulikaAccountRepositoryProvider)
-          .initiateMpesaStkPush(_mpesaPhoneCtrl.text);
+          .initiateMpesaStkPush(phone);
       await ref.read(mulikaAccountStateProvider.notifier).refresh();
       final sent = res['stkSent'] == true;
+      final checkoutId = (res['checkoutRequestId'] ?? '').toString().trim();
+      final amount = (res['amount'] as num?) ??
+          ref.read(mulikaAccountStateProvider).billing.feeKes;
+
       if (mounted) {
+        setState(() => _busy = false);
+      }
+
+      if (sent && checkoutId.isNotEmpty) {
+        _activeCheckoutId = checkoutId;
+        await _waitForMpesaConfirmation(
+          checkoutRequestId: checkoutId,
+          phoneNumber: phone,
+          amount: amount,
+        );
+      } else if (mounted) {
+        final serverMsg = (res['message'] ?? '').toString().trim();
         await showDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
-            title: Text(sent ? 'Check Your Phone' : 'M-Pesa Payment Notice'),
+            title: const Text('M-Pesa Payment Notice'),
             content: Text(
-              sent
-                  ? 'An M-Pesa payment prompt has been sent to ${_mpesaPhoneCtrl.text.trim()}. Enter your M-Pesa PIN — Mulika Mwizi will automatically confirm your payment and unlock arming.'
-                  : 'Automated M-Pesa prompt is being finalized on the server. Please tap "Check Payment Status" shortly or request a free trial while we finish setup.',
+              serverMsg.isNotEmpty
+                  ? serverMsg
+                  : 'M-Pesa automated payment is currently being configured by the administrator. You can redeem a coupon code or request a free trial below.',
             ),
             actions: [
               FilledButton(
@@ -470,12 +623,73 @@ class _FutureAccountManagementScreenState
     }
   }
 
+  Future<void> _verifyPaymentNow() async {
+    HapticFeedback.mediumImpact();
+    setState(() => _busy = true);
+    try {
+      if (_activeCheckoutId != null && _activeCheckoutId!.isNotEmpty) {
+        final statusRes = await ref
+            .read(mulikaAccountRepositoryProvider)
+            .checkMpesaPaymentStatus(_activeCheckoutId!);
+        await ref.read(mulikaAccountStateProvider.notifier).refresh();
+        final st = (statusRes['status'] ?? 'PENDING').toString();
+        final activated = statusRes['activated'] == true;
+        final msg = (statusRes['message'] ?? '').toString();
+        if (st == 'COMPLETED' || activated) {
+          _activeCheckoutId = null;
+          await _showActivationSuccessDialog(
+            title: 'Payment Confirmed!',
+            message: msg.isNotEmpty
+                ? msg
+                : 'Your M-Pesa payment is confirmed and lifetime protection is active.',
+          );
+          return;
+        }
+        if (st == 'FAILED' || st == 'REJECTED') {
+          _activeCheckoutId = null;
+          if (mounted) {
+            _notifyPopup(
+              context,
+              msg.isNotEmpty ? msg : 'M-Pesa payment was cancelled or failed.',
+              isError: true,
+            );
+          }
+          return;
+        }
+      }
+
+      await ref.read(mulikaAccountStateProvider.notifier).refresh();
+      if (!mounted) return;
+      final ok = ref.read(mulikaAccountStateProvider).isSubscribed;
+      if (ok) {
+        _activeCheckoutId = null;
+        await _showActivationSuccessDialog(
+          title: 'License Active!',
+          message: 'Your subscription is active. You can now arm Mulika Mwizi protection.',
+        );
+      } else {
+        _notifyPopup(
+          context,
+          'Payment still pending confirmation. Enter your M-Pesa PIN on your phone and try again.',
+          isError: true,
+        );
+      }
+    } catch (e) {
+      if (mounted) _notifyPopup(context, e.toString(), isError: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _requestTrial() async {
     HapticFeedback.mediumImpact();
     setState(() => _busy = true);
     try {
-      final msg = await ref.read(mulikaAccountRepositoryProvider).requestTrial();
+      final msg = await ref
+          .read(mulikaAccountRepositoryProvider)
+          .requestTrial(note: _trialNoteCtrl.text);
       await ref.read(mulikaAccountStateProvider.notifier).refresh();
+      _trialNoteCtrl.clear();
       if (mounted) {
         _notifyPopup(context, msg);
       }
@@ -637,35 +851,99 @@ class _FutureAccountManagementScreenState
                               ),
                               const SizedBox(height: 12),
                               OutlinedButton.icon(
-                                onPressed: _busy
-                                    ? null
-                                    : () async {
-                                        HapticFeedback.mediumImpact();
-                                        await ref
-                                            .read(mulikaAccountStateProvider.notifier)
-                                            .refresh();
-                                        if (context.mounted) {
-                                          final ok = ref
-                                              .read(mulikaAccountStateProvider)
-                                              .isSubscribed;
-                                          _notifyPopup(
-                                            context,
-                                            ok
-                                                ? 'Payment confirmed! Protection can now be armed.'
-                                                : 'Payment still pending confirmation.',
-                                            isError: !ok,
-                                          );
-                                        }
-                                      },
+                                onPressed: _busy ? null : _verifyPaymentNow,
                                 icon: const Icon(Icons.verified_rounded, size: 18),
                                 label: const Text('Verify Payment Status'),
                               ),
-                              if (user.licenseStatus == 'UNPAID') ...[
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: DmsSpacing.md),
+                        DmsSectionCard(
+                          title: 'Have a Free Access Coupon?',
+                          accentColor: DmsColors.neonCyan,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              const Text(
+                                'Enter a coupon code to unlock free lifetime protection or bonus trial days immediately.',
+                                style: TextStyle(fontSize: 12.5, color: DmsColors.slateGrey),
+                              ),
+                              const SizedBox(height: 12),
+                              TextField(
+                                controller: _couponCtrl,
+                                textCapitalization: TextCapitalization.characters,
+                                decoration: const InputDecoration(
+                                  labelText: 'Coupon Code',
+                                  hintText: 'e.g. MULIKA-VIP-2026',
+                                  prefixIcon: Icon(Icons.confirmation_number_outlined),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                              DmsGlowButton(
+                                label: _busy ? 'Verifying Coupon...' : 'Redeem Coupon Code',
+                                icon: Icons.redeem_rounded,
+                                onPressed: _busy ? null : _redeemCoupon,
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: DmsSpacing.md),
+                        DmsSectionCard(
+                          title: 'Free Trial Period',
+                          accentColor: user.licenseStatus == 'TRIAL_ACTIVE'
+                              ? DmsColors.neonCyan
+                              : DmsColors.warningAmber,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (user.licenseStatus == 'TRIAL_ACTIVE') ...[
+                                Text(
+                                  'Your free trial is active with ${user.trialDaysRemaining} day${user.trialDaysRemaining == 1 ? '' : 's'} remaining. You can upgrade to lifetime protection anytime using M-Pesa or a coupon code above.',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: DmsColors.neonCyan,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ] else if (user.licenseStatus == 'TRIAL_REQUESTED') ...[
+                                const Text(
+                                  'Your free trial request has been submitted and is waiting for administrator approval. Tap below to check if your trial has been activated.',
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    color: DmsColors.warningAmber,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                                OutlinedButton.icon(
+                                  onPressed: _busy ? null : _verifyPaymentNow,
+                                  icon: const Icon(Icons.refresh_rounded, size: 18),
+                                  label: const Text('Check Trial Approval Status'),
+                                ),
+                              ] else ...[
+                                Text(
+                                  'Try DMS Mulika Mwizi free for ${billing.defaultTrialDays} days before purchasing a lifetime license.',
+                                  style: const TextStyle(
+                                    fontSize: 12.5,
+                                    color: DmsColors.slateGrey,
+                                  ),
+                                ),
                                 const SizedBox(height: 10),
+                                TextField(
+                                  controller: _trialNoteCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Optional Note (e.g. Personal phone / Evaluation)',
+                                    prefixIcon: Icon(Icons.notes_rounded),
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
                                 OutlinedButton.icon(
                                   onPressed: _busy ? null : _requestTrial,
                                   icon: const Icon(Icons.hourglass_top_rounded, size: 18),
-                                  label: Text('Request ${billing.defaultTrialDays}-Day Free Trial'),
+                                  label: Text(
+                                    'Request ${billing.defaultTrialDays}-Day Free Trial',
+                                  ),
                                 ),
                               ],
                             ],
@@ -688,6 +966,187 @@ class _FutureAccountManagementScreenState
                     ],
                   ),
       ),
+    );
+  }
+}
+
+class _MpesaVerificationDialog extends StatefulWidget {
+  const _MpesaVerificationDialog({
+    required this.phoneNumber,
+    required this.amount,
+    required this.onPoll,
+    required this.onFinished,
+  });
+
+  final String phoneNumber;
+  final num amount;
+  final Future<Map<String, dynamic>> Function() onPoll;
+  final void Function(String status, String message, String? receipt) onFinished;
+
+  @override
+  State<_MpesaVerificationDialog> createState() => _MpesaVerificationDialogState();
+}
+
+class _MpesaVerificationDialogState extends State<_MpesaVerificationDialog> {
+  static const int _maxAttempts = 15;
+  Timer? _timer;
+  int _attempt = 0;
+  bool _checking = false;
+  bool _completed = false;
+  String _statusText = 'Waiting for you to enter your M-Pesa PIN on your phone...';
+
+  @override
+  void initState() {
+    super.initState();
+    // Give the user 5 seconds to enter PIN before first poll, then poll every 4s.
+    _timer = Timer(const Duration(seconds: 5), () {
+      _runCheck();
+      _timer = Timer.periodic(const Duration(seconds: 4), (_) => _runCheck());
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _runCheck() async {
+    if (_checking || _completed || !mounted) return;
+    _checking = true;
+    _attempt += 1;
+    if (mounted) {
+      setState(() {
+        _statusText = 'Checking M-Pesa confirmation ($_attempt/$_maxAttempts)...';
+      });
+    }
+    try {
+      final res = await widget.onPoll();
+      if (!mounted || _completed) return;
+      final status = (res['status'] ?? 'PENDING').toString().toUpperCase();
+      final activated = res['activated'] == true;
+      final message = (res['message'] ?? '').toString();
+      final receipt = res['receipt']?.toString();
+
+      if (status == 'COMPLETED' || activated) {
+        _completed = true;
+        _timer?.cancel();
+        widget.onFinished(
+          'COMPLETED',
+          message.isNotEmpty ? message : 'Payment confirmed!',
+          receipt,
+        );
+        return;
+      }
+      if (status == 'FAILED' || status == 'REJECTED') {
+        _completed = true;
+        _timer?.cancel();
+        widget.onFinished(
+          status,
+          message.isNotEmpty ? message : 'M-Pesa payment was cancelled or failed.',
+          null,
+        );
+        return;
+      }
+
+      if (_attempt >= _maxAttempts) {
+        _completed = true;
+        _timer?.cancel();
+        widget.onFinished(
+          'PENDING',
+          'Still waiting for M-Pesa confirmation. After entering your PIN, tap "Verify Payment Status".',
+          null,
+        );
+        return;
+      }
+
+      if (mounted) {
+        setState(() {
+          _statusText = message.isNotEmpty
+              ? message
+              : 'Waiting for you to enter your M-Pesa PIN...';
+        });
+      }
+    } catch (_) {
+      if (mounted && !_completed) {
+        setState(() {
+          _statusText = 'Waiting for M-Pesa confirmation...';
+        });
+      }
+    } finally {
+      _checking = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(
+        children: [
+          Icon(Icons.phone_android_rounded, color: DmsColors.neonEmerald),
+          SizedBox(width: 8),
+          Expanded(child: Text('Check Your Phone')),
+        ],
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'An M-Pesa payment prompt for KES ${widget.amount.toStringAsFixed(0)} has been sent to ${widget.phoneNumber}.',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Enter your M-Pesa PIN to confirm. Your lifetime protection activates automatically the moment Safaricom confirms.',
+            style: TextStyle(fontSize: 13),
+          ),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.5,
+                  color: DmsColors.neonEmerald,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  _statusText,
+                  style: const TextStyle(fontSize: 12.5, color: DmsColors.neonCyan),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            HapticFeedback.selectionClick();
+            _completed = true;
+            _timer?.cancel();
+            widget.onFinished(
+              'PENDING',
+              'You can tap "Verify Payment Status" once you finish entering your M-Pesa PIN.',
+              null,
+            );
+          },
+          child: const Text('Close'),
+        ),
+        FilledButton(
+          onPressed: _checking
+              ? null
+              : () {
+                  HapticFeedback.mediumImpact();
+                  _runCheck();
+                },
+          child: const Text('Check Now'),
+        ),
+      ],
     );
   }
 }

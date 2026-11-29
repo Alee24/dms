@@ -78,6 +78,18 @@ export class PortalController {
     return this.portalService.getIncidents(req.portalSession.deviceId);
   }
 
+  @Get('photos')
+  @UseGuards(PortalAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List front-camera recovery photos captured during active Alert Mode' })
+  getPhotos(
+    @Query('limit') limit: string | undefined,
+    @Req() req: AuthenticatedPortalRequest,
+  ) {
+    const parsedLimit = Math.min(50, Math.max(1, Number(limit) || 24));
+    return this.portalService.getPhotos(req.portalSession.deviceId, parsedLimit);
+  }
+
   @Get('incidents/:incidentId/report')
   @UseGuards(PortalAuthGuard)
   @ApiBearerAuth()

@@ -4,6 +4,7 @@ import {
   Get,
   HttpCode,
   HttpStatus,
+  Param,
   Post,
   Req,
   UseGuards,
@@ -13,7 +14,11 @@ import {
   AuthenticatedUserRequest,
   UserAuthGuard,
 } from '../../common/guards/user-auth.guard';
-import { InitiateMpesaStkDto, SubmitManualPaymentDto } from './billing.dto';
+import {
+  InitiateMpesaStkDto,
+  RedeemCouponDto,
+  SubmitManualPaymentDto,
+} from './billing.dto';
 import { BillingService } from './billing.service';
 
 @ApiTags('Billing, One-Time Fee & M-Pesa')
@@ -31,12 +36,29 @@ export class BillingController {
   @UseGuards(UserAuthGuard)
   @ApiBearerAuth()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Initiate Safaricom M-Pesa STK Push for Kenyan users.' })
+  @ApiOperation({ summary: 'Initiate Safaricom M-Pesa payment prompt for Kenyan users.' })
   initiateStk(
     @Req() req: AuthenticatedUserRequest,
     @Body() dto: InitiateMpesaStkDto,
   ) {
     return this.billingService.initiateMpesaStkPush(req.authUser!, dto);
+  }
+
+  @Get('mpesa/status/:checkoutRequestId')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Poll M-Pesa payment status (checks callback result and queries Safaricom Daraja live); auto-activates lifetime license upon confirmation.',
+  })
+  checkStkStatus(
+    @Req() req: AuthenticatedUserRequest,
+    @Param('checkoutRequestId') checkoutRequestId: string,
+  ) {
+    return this.billingService.checkMpesaPaymentStatus(
+      req.authUser!,
+      checkoutRequestId,
+    );
   }
 
   @Post('mpesa/callback')
@@ -63,5 +85,17 @@ export class BillingController {
   @ApiOperation({ summary: 'List current user payment submissions and confirmations.' })
   myPayments(@Req() req: AuthenticatedUserRequest) {
     return this.billingService.getMyPayments(req.authUser!);
+  }
+
+  @Post('redeem-coupon')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Redeem an admin-issued coupon code for free lifetime or trial access.' })
+  redeemCoupon(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: RedeemCouponDto,
+  ) {
+    return this.billingService.redeemCoupon(req.authUser!, dto.code, req.ip);
   }
 }

@@ -1,4 +1,5 @@
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   Logger,
@@ -7,6 +8,7 @@ import {
 } from '@nestjs/common';
 import {
   ActorType,
+  CouponBenefitType,
   IncidentStatus,
   LicenseStatus,
   PaymentMethod,
@@ -15,12 +17,15 @@ import {
   User,
   UserRole,
 } from '@prisma/client';
-import { generateSalt, hashSecret } from '../../common/crypto.util';
+import { randomBytes } from 'crypto';
+import { encryptSensitiveField, generateSalt, hashSecret } from '../../common/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { normalizePhone, serializeUser } from '../auth/auth.service';
 import { BillingService } from '../billing/billing.service';
 import {
   AdminCreateUserDto,
+  BulkGrantLifetimeDto,
+  CreateCouponDto,
   GrantTrialDto,
   RejectPaymentDto,
   UpdateBillingSettingsDto,
@@ -557,7 +562,7 @@ export class AdminService implements OnModuleInit {
   }
 
   async getBillingSettings() {
-    return this.billingService.getOrCreateBillingSettings();
+    return this.billingService.getAdminBillingSettings();
   }
 
   async updateBillingSettings(
@@ -566,18 +571,41 @@ export class AdminService implements OnModuleInit {
     clientIp?: string,
   ) {
     await this.billingService.getOrCreateBillingSettings();
+
+    const data: Record<string, unknown> = {
+      feeKes: dto.feeKes ?? undefined,
+      feeUsd: dto.feeUsd ?? undefined,
+      defaultTrialDays: dto.defaultTrialDays ?? undefined,
+      mpesaEnv: dto.mpesaEnv ?? undefined,
+      mpesaShortcode: dto.mpesaShortcode !== undefined ? dto.mpesaShortcode.trim() : undefined,
+      mpesaPartyB: dto.mpesaPartyB !== undefined ? dto.mpesaPartyB.trim() : undefined,
+      mpesaTransactionType: dto.mpesaTransactionType ?? undefined,
+      mpesaCallbackUrl: dto.mpesaCallbackUrl !== undefined ? dto.mpesaCallbackUrl.trim() : undefined,
+      mpesaPaybill:
+        dto.mpesaPaybill !== undefined
+          ? dto.mpesaPaybill.trim()
+          : dto.mpesaShortcode !== undefined
+            ? dto.mpesaShortcode.trim()
+            : undefined,
+      mpesaAccountName: dto.mpesaAccountName !== undefined ? dto.mpesaAccountName.trim() : undefined,
+      mpesaInstructions: dto.mpesaInstructions ?? undefined,
+      bankTransferInstructions: dto.bankTransferInstructions ?? undefined,
+      usdPaymentLink: dto.usdPaymentLink ?? undefined,
+    };
+
+    if (dto.mpesaConsumerKey && dto.mpesaConsumerKey.trim().length > 0) {
+      data.mpesaConsumerKeyEnc = encryptSensitiveField(dto.mpesaConsumerKey.trim());
+    }
+    if (dto.mpesaConsumerSecret && dto.mpesaConsumerSecret.trim().length > 0) {
+      data.mpesaConsumerSecretEnc = encryptSensitiveField(dto.mpesaConsumerSecret.trim());
+    }
+    if (dto.mpesaPasskey && dto.mpesaPasskey.trim().length > 0) {
+      data.mpesaPasskeyEnc = encryptSensitiveField(dto.mpesaPasskey.trim());
+    }
+
     const updated = await this.prisma.billingSettings.update({
       where: { id: 'default' },
-      data: {
-        feeKes: dto.feeKes ?? undefined,
-        feeUsd: dto.feeUsd ?? undefined,
-        defaultTrialDays: dto.defaultTrialDays ?? undefined,
-        mpesaPaybill: dto.mpesaPaybill ?? undefined,
-        mpesaAccountName: dto.mpesaAccountName ?? undefined,
-        mpesaInstructions: dto.mpesaInstructions ?? undefined,
-        bankTransferInstructions: dto.bankTransferInstructions ?? undefined,
-        usdPaymentLink: dto.usdPaymentLink ?? undefined,
-      },
+      data,
     });
 
     await this.prisma.auditLog.create({
@@ -591,10 +619,270 @@ export class AdminService implements OnModuleInit {
           feeKes: updated.feeKes,
           feeUsd: updated.feeUsd,
           defaultTrialDays: updated.defaultTrialDays,
+          mpesaEnv: updated.mpesaEnv,
+          mpesaShortcode: updated.mpesaShortcode,
+          mpesaTransactionType: updated.mpesaTransactionType,
+          updatedSecrets: {
+            consumerKey: Boolean(dto.mpesaConsumerKey?.trim()),
+            consumerSecret: Boolean(dto.mpesaConsumerSecret?.trim()),
+            passkey: Boolean(dto.mpesaPasskey?.trim()),
+          },
         },
       },
     });
 
-    return updated;
+    return this.billingService.getAdminBillingSettings();
+  }
+
+  async testMpesaConnection() {
+    return this.billingService.testMpesaOAuthConnection();
+  }
+
+  async grantLifetimeBulk(
+    admin: User,
+    dto: BulkGrantLifetimeDto,
+    clientIp?: string,
+  ) {
+    const rawIds = (dto.userIds ?? []).map((v) => v.trim()).filter(Boolean);
+    const rawIdentifiers = (dto.identifiers ?? [])
+      .map((v) => v.trim())
+      .filter(Boolean);
+
+    if (rawIds.length === 0 && rawIdentifiers.length === 0) {
+      throw new BadRequestException('Select at least one user or provide email/phone identifiers.');
+    }
+
+    const matchedUsers = new Map<string, User>();
+    const notFound: string[] = [];
+
+    if (rawIds.length > 0) {
+      const byIds = await this.prisma.user.findMany({
+        where: { id: { in: rawIds } },
+      });
+      for (const u of byIds) matchedUsers.set(u.id, u);
+    }
+
+    for (const ident of rawIdentifiers) {
+      const lower = ident.toLowerCase();
+      const normPhone = normalizePhone(ident);
+      const found = await this.prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: lower },
+            { phoneNumber: normPhone },
+            { phoneNumber: ident },
+          ],
+        },
+      });
+      if (found) {
+        matchedUsers.set(found.id, found);
+      } else {
+        notFound.push(ident);
+      }
+    }
+
+    const now = new Date();
+    const note = dto.note?.trim() || `Free lifetime access granted by ${admin.email}`;
+    const grantedUsers: ReturnType<typeof serializeUser>[] = [];
+
+    for (const user of matchedUsers.values()) {
+      const updated = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          licenseStatus: LicenseStatus.PAID_LIFETIME,
+          paidAt: user.paidAt ?? now,
+          disabled: false,
+        },
+      });
+      await this.prisma.payment.create({
+        data: {
+          userId: user.id,
+          amount: 0,
+          currency: user.countryCode === 'KE' ? 'KES' : 'USD',
+          method: PaymentMethod.ADMIN_GRANTED,
+          status: PaymentStatus.COMPLETED,
+          payerPhone: user.phoneNumber,
+          transactionRef: `FREE-LIFE-${randomBytes(3).toString('hex').toUpperCase()}`,
+          notes: note,
+          approvedById: admin.id,
+          approvedAt: now,
+        },
+      });
+      grantedUsers.push(serializeUser(updated));
+    }
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: ActorType.ADMIN,
+        actorId: admin.id,
+        action: 'ADMIN_BULK_GRANT_LIFETIME',
+        outcome: 'SUCCESS',
+        clientIp,
+        details: {
+          grantedCount: grantedUsers.length,
+          notFound,
+          note,
+        },
+      },
+    });
+
+    return {
+      message: `Granted free lifetime access to ${grantedUsers.length} user(s).${
+        notFound.length > 0 ? ` Not found: ${notFound.join(', ')}` : ''
+      }`,
+      grantedCount: grantedUsers.length,
+      notFound,
+      users: grantedUsers,
+    };
+  }
+
+  async listCoupons() {
+    const coupons = await this.prisma.couponCode.findMany({
+      orderBy: { createdAt: 'desc' },
+      include: {
+        redemptions: {
+          orderBy: { redeemedAt: 'desc' },
+          take: 10,
+          include: {
+            user: {
+              select: { id: true, fullName: true, email: true, phoneNumber: true },
+            },
+          },
+        },
+      },
+    });
+    return { coupons };
+  }
+
+  async createCoupon(admin: User, dto: CreateCouponDto, clientIp?: string) {
+    const rawCode = dto.code?.trim();
+    const code = rawCode
+      ? rawCode.toUpperCase().replace(/[^A-Z0-9\-_]/g, '')
+      : `MULIKA-${randomBytes(3).toString('hex').toUpperCase()}`;
+
+    if (code.length < 3) {
+      throw new BadRequestException('Coupon code must contain at least 3 alphanumeric characters.');
+    }
+
+    const exists = await this.prisma.couponCode.findUnique({ where: { code } });
+    if (exists) {
+      throw new ConflictException(`Coupon code "${code}" already exists.`);
+    }
+
+    const benefitType =
+      dto.benefitType === 'TRIAL_DAYS'
+        ? CouponBenefitType.TRIAL_DAYS
+        : CouponBenefitType.LIFETIME;
+    const durationDays =
+      benefitType === CouponBenefitType.TRIAL_DAYS ? dto.durationDays ?? 30 : null;
+
+    const coupon = await this.prisma.couponCode.create({
+      data: {
+        code,
+        benefitType,
+        durationDays,
+        maxUses: dto.maxUses ?? null,
+        expiresAt: dto.expiresAt ? new Date(dto.expiresAt) : null,
+        note: dto.note?.trim() || null,
+        createdById: admin.id,
+      },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: ActorType.ADMIN,
+        actorId: admin.id,
+        action: 'ADMIN_CREATE_COUPON',
+        outcome: 'SUCCESS',
+        clientIp,
+        details: {
+          couponId: coupon.id,
+          code: coupon.code,
+          benefitType: coupon.benefitType,
+          maxUses: coupon.maxUses,
+        },
+      },
+    });
+
+    return { message: `Coupon ${coupon.code} created.`, coupon };
+  }
+
+  async toggleCoupon(admin: User, couponId: string, clientIp?: string) {
+    const existing = await this.prisma.couponCode.findUnique({ where: { id: couponId } });
+    if (!existing) throw new NotFoundException('Coupon not found.');
+
+    const updated = await this.prisma.couponCode.update({
+      where: { id: couponId },
+      data: { isActive: !existing.isActive },
+    });
+
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: ActorType.ADMIN,
+        actorId: admin.id,
+        action: 'ADMIN_TOGGLE_COUPON',
+        outcome: updated.isActive ? 'ACTIVE' : 'DISABLED',
+        clientIp,
+        details: { couponId, code: updated.code },
+      },
+    });
+
+    return {
+      message: `Coupon ${updated.code} is now ${updated.isActive ? 'active' : 'disabled'}.`,
+      coupon: updated,
+    };
+  }
+
+  async deleteCoupon(admin: User, couponId: string, clientIp?: string) {
+    const existing = await this.prisma.couponCode.findUnique({ where: { id: couponId } });
+    if (!existing) throw new NotFoundException('Coupon not found.');
+
+    await this.prisma.couponCode.delete({ where: { id: couponId } });
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: ActorType.ADMIN,
+        actorId: admin.id,
+        action: 'ADMIN_DELETE_COUPON',
+        outcome: 'DELETED',
+        clientIp,
+        details: { couponId, code: existing.code },
+      },
+    });
+
+    return { message: `Coupon ${existing.code} deleted.` };
+  }
+
+  async listDevicePhotos(deviceIdOrAppId: string) {
+    const device = await this.prisma.device.findFirst({
+      where: {
+        OR: [{ id: deviceIdOrAppId }, { appDeviceId: deviceIdOrAppId }],
+      },
+    });
+    if (!device) {
+      throw new NotFoundException('Device not found.');
+    }
+
+    const photos = await this.prisma.recoveryPhoto.findMany({
+      where: { deviceId: device.id },
+      orderBy: { recordedAt: 'desc' },
+      take: 40,
+    });
+
+    return {
+      deviceId: device.id,
+      appDeviceId: device.appDeviceId,
+      photos: photos.map((p) => ({
+        id: p.id,
+        clientPhotoId: p.clientPhotoId,
+        incidentId: p.incidentId,
+        triggerReason: p.triggerReason,
+        mimeType: p.mimeType,
+        imageDataUrl: `data:${p.mimeType};base64,${p.imageBase64}`,
+        byteSize: p.byteSize,
+        batteryPercent: p.batteryPercent,
+        recordedAt: p.recordedAt.toISOString(),
+        uploadedAt: p.uploadedAt.toISOString(),
+      })),
+    };
   }
 }

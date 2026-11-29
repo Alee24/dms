@@ -8,6 +8,7 @@ import { RateLimit } from '../../common/guards/rate-limit.guard';
 import {
   SyncIncidentDto,
   SyncLocationsBatchDto,
+  SyncPhotosBatchDto,
   SyncSecurityEventsBatchDto,
   SyncStatusDto,
 } from './sync.dto';
@@ -64,5 +65,18 @@ export class SyncController {
     @Req() req: AuthenticatedDeviceRequest,
   ) {
     return this.syncService.ingestSecurityEventsBatch(req.authenticatedDevice.id, dto);
+  }
+
+  @Post('photos')
+  @RateLimit(30, 60_000)
+  @ApiOperation({
+    summary:
+      'Idempotent batch upload of front-camera recovery photos captured exclusively during active Alert Mode',
+  })
+  syncPhotos(
+    @Body() dto: SyncPhotosBatchDto,
+    @Req() req: AuthenticatedDeviceRequest,
+  ) {
+    return this.syncService.ingestPhotosBatch(req.authenticatedDevice.id, dto);
   }
 }

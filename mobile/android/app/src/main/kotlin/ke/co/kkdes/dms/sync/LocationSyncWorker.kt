@@ -74,40 +74,82 @@ class LocationSyncWorker(
         postJson("$serverBaseUrl/api/v1/sync/status", appDeviceId, keyId, deviceSecret, statusBody)
 
         // 3. Batch upload pending locations (up to 50 per batch)
-        if (pending.isEmpty()) return Result.success()
+        var needsRetry = false
+        if (pending.isNotEmpty()) {
+            val batch = pending.take(50)
+            val batchPayload = JSONObject().apply {
+                put("batchId", "batch_${UUID.randomUUID().toString().replace("-", "").take(20)}")
+                put("records", JSONArray(batch))
+            }
 
-        val batch = pending.take(50)
-        val batchPayload = JSONObject().apply {
-            put("batchId", "batch_${UUID.randomUUID().toString().replace("-", "").take(20)}")
-            put("records", JSONArray(batch))
-        }
-
-        val response = postJson(
-            "$serverBaseUrl/api/v1/sync/locations",
-            appDeviceId,
-            keyId,
-            deviceSecret,
-            batchPayload
-        ) ?: return Result.retry()
-
-        val acknowledged = mutableSetOf<String>()
-        response.optJSONArray("acceptedRecordIds")?.let { arr ->
-            for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
-        }
-        response.optJSONArray("duplicateRecordIds")?.let { arr ->
-            for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
-        }
-
-        if (acknowledged.isNotEmpty()) {
-            stateStore.removeSyncedLocations(acknowledged)
-            stateStore.appendSecurityEvent(
-                category = "LOCATION_SYNC",
-                result = "SUCCESS",
-                details = "Synchronized ${acknowledged.size} recovery location record(s)."
+            val response = postJson(
+                "$serverBaseUrl/api/v1/sync/locations",
+                appDeviceId,
+                keyId,
+                deviceSecret,
+                batchPayload
             )
+            if (response == null) {
+                needsRetry = true
+            } else {
+                val acknowledged = mutableSetOf<String>()
+                response.optJSONArray("acceptedRecordIds")?.let { arr ->
+                    for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
+                }
+                response.optJSONArray("duplicateRecordIds")?.let { arr ->
+                    for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
+                }
+
+                if (acknowledged.isNotEmpty()) {
+                    stateStore.removeSyncedLocations(acknowledged)
+                    stateStore.appendSecurityEvent(
+                        category = "LOCATION_SYNC",
+                        result = "SUCCESS",
+                        details = "Synchronized ${acknowledged.size} recovery location record(s)."
+                    )
+                }
+            }
         }
 
-        return if (stateStore.getPendingLocations().isNotEmpty()) Result.retry() else Result.success()
+        // 4. Batch upload pending Alert-Mode front-camera recovery photos (up to 3 per batch)
+        val pendingPhotos = stateStore.getPendingPhotos()
+        if (pendingPhotos.isNotEmpty()) {
+            val photoBatch = pendingPhotos.take(3)
+            val photoPayload = JSONObject().apply {
+                put("batchId", "phbatch_${UUID.randomUUID().toString().replace("-", "").take(18)}")
+                put("photos", JSONArray(photoBatch))
+            }
+            val photoRes = postJson(
+                "$serverBaseUrl/api/v1/sync/photos",
+                appDeviceId,
+                keyId,
+                deviceSecret,
+                photoPayload
+            )
+            if (photoRes == null) {
+                needsRetry = true
+            } else {
+                val ackPhotos = mutableSetOf<String>()
+                photoRes.optJSONArray("acceptedPhotoIds")?.let { arr ->
+                    for (i in 0 until arr.length()) ackPhotos.add(arr.getString(i))
+                }
+                photoRes.optJSONArray("duplicatePhotoIds")?.let { arr ->
+                    for (i in 0 until arr.length()) ackPhotos.add(arr.getString(i))
+                }
+                if (ackPhotos.isNotEmpty()) {
+                    stateStore.removeSyncedPhotos(ackPhotos)
+                    stateStore.appendSecurityEvent(
+                        category = "PHOTO_SYNC",
+                        result = "SUCCESS",
+                        details = "Uploaded ${ackPhotos.size} Alert Mode recovery photo(s) to Recovery Portal."
+                    )
+                }
+            }
+        }
+
+        val stillPending = stateStore.getPendingLocations().isNotEmpty() ||
+            stateStore.getPendingPhotos().isNotEmpty()
+        return if (needsRetry || stillPending) Result.retry() else Result.success()
     }
 
     private fun postJson(

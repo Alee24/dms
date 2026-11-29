@@ -24,11 +24,13 @@ import {
   Smartphone,
   Sun,
   Users,
+  Wallet,
   X,
 } from 'lucide-react';
 import { DashboardData, enterpriseApi, StaffUser } from '../api/enterpriseApi';
 import { DashboardModule } from '../components/DashboardModule';
 import {
+  MpesaSettingsView,
   ReportsView,
   StaffAccessView,
   SystemHealthView,
@@ -65,6 +67,7 @@ type SectionKey =
   | 'security-events'
   | 'sync'
   | 'users-billing'
+  | 'mpesa-api'
   | 'reports'
   | 'access'
   | 'health'
@@ -80,6 +83,7 @@ const SECTION_LABELS: Record<SectionKey, string> = {
   'security-events': 'Security Events',
   sync: 'Sync Monitor',
   'users-billing': 'Users & Billing',
+  'mpesa-api': 'M-Pesa API',
   reports: 'Reports',
   access: 'Staff & Access',
   health: 'System Health',
@@ -160,6 +164,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
     { key: 'security-events', label: 'Security Events', icon: ShieldAlert },
     { key: 'sync', label: 'Sync Monitor', icon: Radio },
     { key: 'users-billing', label: 'Users & Billing', icon: CreditCard },
+    { key: 'mpesa-api', label: 'M-Pesa API', icon: Wallet },
     { key: 'reports', label: 'Reports', icon: BarChart3 },
     { key: 'access', label: 'Staff & Access', icon: Users },
     { key: 'health', label: 'System Health', icon: Activity },
@@ -571,6 +576,10 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
 
           {section === 'users-billing' && (
             <UsersAndBillingView token={token} canWrite={canWrite} onNotify={notify} />
+          )}
+
+          {section === 'mpesa-api' && (
+            <MpesaSettingsView token={token} isSuperAdmin={isSuperAdmin} onNotify={notify} />
           )}
 
           {section === 'reports' && <ReportsView token={token} onNotify={notify} />}

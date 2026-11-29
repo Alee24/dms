@@ -137,3 +137,21 @@ export class RequestTrialDto {
   @MaxLength(500)
   note?: string;
 }
+
+export class VerifyPasswordDto {
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  password!: string;
+}
+
+export class DeleteAccountDto {
+  @IsEmail()
+  @MaxLength(255)
+  email!: string;
+
+  @IsString()
+  @MinLength(1)
+  @MaxLength(128)
+  password!: string;
+}

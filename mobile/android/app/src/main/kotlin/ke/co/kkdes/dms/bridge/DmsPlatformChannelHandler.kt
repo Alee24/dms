@@ -260,6 +260,15 @@ class DmsPlatformChannelHandler(
                     result.success(true)
                 }
 
+                "openInternetConnectivityPanel" -> {
+                    runCatching {
+                        activity.startActivity(permissionManager.openInternetConnectivityPanelIntent())
+                    }.onFailure {
+                        activity.startActivity(permissionManager.openAppSettingsIntent())
+                    }
+                    result.success(true)
+                }
+
                 "configureCustomCommandKey" -> {
                     val key = call.argument<String>("key")
                         ?: return result.error("INVALID_ARG", "Custom key is required", null)

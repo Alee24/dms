@@ -98,6 +98,18 @@ class BillingConfig {
       usdPaymentLink: (j['usdPaymentLink'] ?? '').toString(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'feeKes': feeKes,
+        'feeUsd': feeUsd,
+        'defaultTrialDays': defaultTrialDays,
+        'mpesaStkConfigured': mpesaStkConfigured,
+        'mpesaPaybill': mpesaPaybill,
+        'mpesaAccountName': mpesaAccountName,
+        'mpesaInstructions': mpesaInstructions,
+        'bankTransferInstructions': bankTransferInstructions,
+        'usdPaymentLink': usdPaymentLink,
+      };
 }
 
 @immutable
@@ -131,4 +143,14 @@ class UserPaymentRecord {
       createdAt: (j['createdAt'] ?? '').toString(),
     );
   }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'amount': amount,
+        'currency': currency,
+        'method': method,
+        'status': status,
+        'transactionRef': transactionRef,
+        'createdAt': createdAt,
+      };
 }

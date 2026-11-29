@@ -1,22 +1,35 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
+  AlertCircle,
   CheckCircle2,
+  Copy,
   CreditCard,
   Database,
   Download,
   FileSpreadsheet,
   FileText,
+  Gift,
   KeyRound,
   Lock,
   Plus,
+  RefreshCw,
   Server,
   ShieldCheck,
+  Smartphone,
+  Ticket,
   Trash2,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react';
-import { adminApi, AdminPayment, AdminUser, BillingSettings } from '../api/adminApi';
+import {
+  adminApi,
+  AdminCoupon,
+  AdminPayment,
+  AdminUser,
+  BillingSettings,
+} from '../api/adminApi';
 import {
   enterpriseApi,
   StaffRole,
@@ -40,10 +53,23 @@ export const UsersAndBillingView: React.FC<{
 }> = ({ token, canWrite, onNotify }) => {
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [payments, setPayments] = useState<AdminPayment[]>([]);
-  const [subTab, setSubTab] = useState<'users' | 'payments'>('users');
+  const [coupons, setCoupons] = useState<AdminCoupon[]>([]);
+  const [subTab, setSubTab] = useState<'users' | 'payments' | 'coupons'>('users');
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showCreate, setShowCreate] = useState(false);
+  const [showBulkLifetime, setShowBulkLifetime] = useState(false);
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [bulkIdentifiersText, setBulkIdentifiersText] = useState('');
+  const [bulkNote, setBulkNote] = useState('');
+
+  // Create Coupon state
+  const [couponCode, setCouponCode] = useState('');
+  const [couponBenefit, setCouponBenefit] = useState<'LIFETIME' | 'TRIAL_DAYS'>('LIFETIME');
+  const [couponDurationDays, setCouponDurationDays] = useState(30);
+  const [couponMaxUses, setCouponMaxUses] = useState<string>('10');
+  const [couponExpiresAt, setCouponExpiresAt] = useState('');
+  const [couponNote, setCouponNote] = useState('');
 
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
@@ -54,12 +80,14 @@ export const UsersAndBillingView: React.FC<{
   const [trialDays, setTrialDays] = useState(30);
 
   const load = useCallback(async () => {
-    const [uRes, pRes] = await Promise.all([
+    const [uRes, pRes, cRes] = await Promise.all([
       adminApi.listUsers(token, search, statusFilter),
       adminApi.listPayments(token, 'ALL'),
+      adminApi.listCoupons(token).catch(() => ({ coupons: [] as AdminCoupon[] })),
     ]);
     setUsers(uRes.users);
     setPayments(pRes.payments);
+    setCoupons(cRes.coupons);
   }, [token, search, statusFilter]);
 
   useEffect(() => {
@@ -90,16 +118,83 @@ export const UsersAndBillingView: React.FC<{
     }
   };
 
+  const handleGrantSelectedLifetime = async () => {
+    if (selectedUserIds.length === 0) return;
+    try {
+      const res = await adminApi.grantLifetimeBulk(token, {
+        userIds: selectedUserIds,
+        note: 'Free lifetime access granted from Admin Console',
+      });
+      setSelectedUserIds([]);
+      onNotify(res.message);
+      await load();
+    } catch (err) {
+      onNotify((err as Error).message);
+    }
+  };
+
+  const handleBulkIdentifiersGrant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const identifiers = bulkIdentifiersText
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (identifiers.length === 0) {
+      onNotify('Enter at least one email address or phone number.');
+      return;
+    }
+    try {
+      const res = await adminApi.grantLifetimeBulk(token, {
+        identifiers,
+        note: bulkNote.trim() || 'Free lifetime access granted via bulk admin grant',
+      });
+      setBulkIdentifiersText('');
+      setBulkNote('');
+      setShowBulkLifetime(false);
+      onNotify(res.message);
+      await load();
+    } catch (err) {
+      onNotify((err as Error).message);
+    }
+  };
+
+  const handleCreateCoupon = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const parsedMax = couponMaxUses.trim() ? Number(couponMaxUses.trim()) : undefined;
+      const res = await adminApi.createCoupon(token, {
+        code: couponCode.trim() || undefined,
+        benefitType: couponBenefit,
+        durationDays: couponBenefit === 'TRIAL_DAYS' ? couponDurationDays : undefined,
+        maxUses: parsedMax && parsedMax > 0 ? parsedMax : undefined,
+        expiresAt: couponExpiresAt ? new Date(couponExpiresAt).toISOString() : undefined,
+        note: couponNote.trim() || undefined,
+      });
+      setCouponCode('');
+      setCouponNote('');
+      onNotify(res.message);
+      await load();
+    } catch (err) {
+      onNotify((err as Error).message);
+    }
+  };
+
+  const toggleUserSelection = (id: string) => {
+    setSelectedUserIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-semibold">Subscribers, Trials &amp; Payments</h1>
+          <h1 className="text-xl font-semibold">Subscribers, Free Lifetime Access &amp; Coupons</h1>
           <p className="text-xs text-muted">
-            Manage enrolled phone users, grant 30-day trials, and approve M-Pesa (KES 100) &amp; international ($1 USD) direct transfers.
+            Grant free lifetime access to any number of users, issue redeemable coupon codes for the mobile app, and manage trials &amp; payments.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setSubTab('users')}
@@ -111,6 +206,15 @@ export const UsersAndBillingView: React.FC<{
           </button>
           <button
             type="button"
+            onClick={() => setSubTab('coupons')}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium ${
+              subTab === 'coupons' ? 'bg-primary text-white' : 'border border-slate-500/25'
+            }`}
+          >
+            <Ticket className="h-3.5 w-3.5" /> Coupons ({coupons.filter((c) => c.isActive).length} active)
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab('payments')}
             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-medium ${
               subTab === 'payments' ? 'bg-primary text-white' : 'border border-slate-500/25'
@@ -119,20 +223,29 @@ export const UsersAndBillingView: React.FC<{
             <CreditCard className="h-3.5 w-3.5" /> Payments ({payments.filter((p) => p.status === 'PENDING').length} pending)
           </button>
           {canWrite && (
-            <button
-              type="button"
-              onClick={() => setShowCreate(true)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
-            >
-              <UserPlus className="h-3.5 w-3.5" /> Create User
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setShowBulkLifetime(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
+              >
+                <Gift className="h-3.5 w-3.5" /> Bulk Free Lifetime
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreate(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                <UserPlus className="h-3.5 w-3.5" /> Create User
+              </button>
+            </>
           )}
         </div>
       </div>
 
-      {subTab === 'users' ? (
+      {subTab === 'users' && (
         <>
-          <div className="glass-card flex flex-wrap gap-3 p-3.5">
+          <div className="glass-card flex flex-wrap items-center gap-3 p-3.5">
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -148,15 +261,26 @@ export const UsersAndBillingView: React.FC<{
               <option value="TRIAL_REQUESTED">Trial Requested</option>
               <option value="TRIAL_ACTIVE">Trial Active</option>
               <option value="PENDING_PAYMENT">Pending Payment</option>
-              <option value="PAID_LIFETIME">Paid Lifetime</option>
+              <option value="PAID_LIFETIME">Lifetime Access</option>
               <option value="UNPAID">Unpaid</option>
               <option value="SUSPENDED">Suspended</option>
             </select>
+            {canWrite && selectedUserIds.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleGrantSelectedLifetime()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-500"
+              >
+                <Gift className="h-3.5 w-3.5" />
+                Grant Free Lifetime to Selected ({selectedUserIds.length})
+              </button>
+            )}
           </div>
           <div className="glass-card overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
                 <tr className="border-b border-slate-500/20 text-muted">
+                  {canWrite && <th className="w-8 p-3" />}
                   <th className="p-3 font-medium">User</th>
                   <th className="p-3 font-medium">Phone</th>
                   <th className="p-3 font-medium">Country</th>
@@ -168,6 +292,18 @@ export const UsersAndBillingView: React.FC<{
               <tbody className="divide-y divide-slate-500/15">
                 {users.map((u) => (
                   <tr key={u.id} className="hover:bg-white/5">
+                    {canWrite && (
+                      <td className="p-3">
+                        {u.role !== 'ADMIN' && (
+                          <input
+                            type="checkbox"
+                            checked={selectedUserIds.includes(u.id)}
+                            onChange={() => toggleUserSelection(u.id)}
+                            aria-label={`Select ${u.fullName}`}
+                          />
+                        )}
+                      </td>
+                    )}
                     <td className="p-3">
                       <p className="font-semibold">{u.fullName}</p>
                       <p className="text-[11px] text-muted">{u.email}</p>
@@ -175,7 +311,13 @@ export const UsersAndBillingView: React.FC<{
                     <td className="p-3 font-mono">{u.phoneNumber ?? '—'}</td>
                     <td className="p-3">{u.countryCode}</td>
                     <td className="p-3">
-                      <span className="rounded-md bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                          u.licenseStatus === 'PAID_LIFETIME'
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'bg-sky-500/20 text-sky-400'
+                        }`}
+                      >
                         {u.licenseStatus.replace(/_/g, ' ')}
                       </span>
                       {u.licenseStatus === 'TRIAL_ACTIVE' && (
@@ -205,13 +347,16 @@ export const UsersAndBillingView: React.FC<{
                             <button
                               type="button"
                               onClick={async () => {
-                                await adminApi.updateLicense(token, u.id, 'PAID_LIFETIME', false);
-                                onNotify(`Activated lifetime license for ${u.fullName}.`);
+                                const res = await adminApi.grantLifetimeBulk(token, {
+                                  userIds: [u.id],
+                                  note: `Free lifetime access granted to ${u.email}`,
+                                });
+                                onNotify(res.message);
                                 await load();
                               }}
                               className="rounded border border-emerald-400/40 px-2 py-1 text-[11px] text-emerald-400"
                             >
-                              Mark Paid
+                              Grant Free Lifetime
                             </button>
                           )}
                         </div>
@@ -223,7 +368,201 @@ export const UsersAndBillingView: React.FC<{
             </table>
           </div>
         </>
-      ) : (
+      )}
+
+      {subTab === 'coupons' && (
+        <div className="grid gap-4 lg:grid-cols-12">
+          {canWrite && (
+            <div className="glass-card p-5 lg:col-span-4">
+              <h2 className="mb-1 flex items-center gap-2 text-sm font-semibold">
+                <Ticket className="h-4 w-4 text-sky-400" /> Generate Coupon Code
+              </h2>
+              <p className="mb-4 text-[11px] text-muted">
+                Users enter this code on the Subscription screen in the DMS Mulika Mwizi Android app to unlock free access immediately.
+              </p>
+              <form onSubmit={handleCreateCoupon} className="space-y-3 text-xs">
+                <label className="block space-y-1">
+                  <span className="text-muted">Custom Code (leave blank to auto-generate)</span>
+                  <input
+                    value={couponCode}
+                    onChange={(e) => setCouponCode(e.target.value.toUpperCase())}
+                    placeholder="e.g. MULIKA-VIP-2026"
+                    className="field-input w-full font-mono uppercase"
+                  />
+                </label>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <label className="block space-y-1">
+                    <span className="text-muted">Benefit</span>
+                    <select
+                      value={couponBenefit}
+                      onChange={(e) =>
+                        setCouponBenefit(e.target.value as 'LIFETIME' | 'TRIAL_DAYS')
+                      }
+                      className="field-input w-full"
+                    >
+                      <option value="LIFETIME">Free Lifetime Access</option>
+                      <option value="TRIAL_DAYS">Free Trial Days</option>
+                    </select>
+                  </label>
+                  <label className="block space-y-1">
+                    <span className="text-muted">Max Uses (blank = ∞)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={couponMaxUses}
+                      onChange={(e) => setCouponMaxUses(e.target.value)}
+                      placeholder="Unlimited"
+                      className="field-input w-full"
+                    />
+                  </label>
+                </div>
+                {couponBenefit === 'TRIAL_DAYS' && (
+                  <label className="block space-y-1">
+                    <span className="text-muted">Free Trial Duration (Days)</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={3650}
+                      value={couponDurationDays}
+                      onChange={(e) => setCouponDurationDays(Number(e.target.value))}
+                      className="field-input w-full"
+                    />
+                  </label>
+                )}
+                <label className="block space-y-1">
+                  <span className="text-muted">Expiry Date (Optional)</span>
+                  <input
+                    type="date"
+                    value={couponExpiresAt}
+                    onChange={(e) => setCouponExpiresAt(e.target.value)}
+                    className="field-input w-full"
+                  />
+                </label>
+                <label className="block space-y-1">
+                  <span className="text-muted">Campaign / Internal Note</span>
+                  <input
+                    value={couponNote}
+                    onChange={(e) => setCouponNote(e.target.value)}
+                    placeholder="e.g. Launch partners / Family & friends"
+                    className="field-input w-full"
+                  />
+                </label>
+                <button
+                  type="submit"
+                  className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-primary py-2.5 font-semibold text-white hover:bg-blue-500"
+                >
+                  <Plus className="h-4 w-4" /> Create Coupon Code
+                </button>
+              </form>
+            </div>
+          )}
+
+          <div className={`glass-card overflow-x-auto ${canWrite ? 'lg:col-span-8' : 'lg:col-span-12'}`}>
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-500/20 text-muted">
+                  <th className="p-3 font-medium">Code</th>
+                  <th className="p-3 font-medium">Benefit</th>
+                  <th className="p-3 font-medium">Redemptions</th>
+                  <th className="p-3 font-medium">Status</th>
+                  <th className="p-3 font-medium">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-500/15">
+                {coupons.map((c) => (
+                  <tr key={c.id} className="hover:bg-white/5">
+                    <td className="p-3">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-mono text-sm font-bold text-sky-400">{c.code}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(c.code);
+                            onNotify(`Copied coupon ${c.code}`);
+                          }}
+                          title="Copy code"
+                          className="rounded p-1 text-muted hover:bg-white/10 hover:text-white"
+                        >
+                          <Copy className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                      {c.note && <p className="text-[11px] text-muted">{c.note}</p>}
+                    </td>
+                    <td className="p-3">
+                      {c.benefitType === 'LIFETIME' ? (
+                        <span className="rounded bg-emerald-500/20 px-2 py-0.5 text-[10px] font-semibold text-emerald-400">
+                          FREE LIFETIME
+                        </span>
+                      ) : (
+                        <span className="rounded bg-sky-500/20 px-2 py-0.5 text-[10px] font-semibold text-sky-400">
+                          {c.durationDays ?? 30} DAYS FREE
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-3 font-mono">
+                      {c.usedCount} / {c.maxUses ?? '∞'}
+                      {c.expiresAt && (
+                        <p className="font-sans text-[10px] text-muted">
+                          Exp: {new Date(c.expiresAt).toLocaleDateString()}
+                        </p>
+                      )}
+                    </td>
+                    <td className="p-3">
+                      <span
+                        className={`rounded px-2 py-0.5 text-[10px] font-semibold ${
+                          c.isActive
+                            ? 'bg-emerald-500/20 text-emerald-400'
+                            : 'bg-slate-500/20 text-muted'
+                        }`}
+                      >
+                        {c.isActive ? 'ACTIVE' : 'DISABLED'}
+                      </span>
+                    </td>
+                    <td className="p-3">
+                      {canWrite && (
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              const res = await adminApi.toggleCoupon(token, c.id);
+                              onNotify(res.message);
+                              await load();
+                            }}
+                            className="rounded border border-sky-400/40 px-2 py-1 text-[11px] text-sky-400"
+                          >
+                            {c.isActive ? 'Disable' : 'Enable'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm(`Delete coupon ${c.code}?`)) return;
+                              const res = await adminApi.deleteCoupon(token, c.id);
+                              onNotify(res.message);
+                              await load();
+                            }}
+                            className="rounded border border-red-400/40 px-2 py-1 text-[11px] text-red-400"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+                {coupons.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-muted">
+                      No coupon codes created yet. Generate one on the left to share with users.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {subTab === 'payments' && (
         <div className="glass-card overflow-x-auto">
           <table className="w-full text-left text-xs">
             <thead>
@@ -288,6 +627,50 @@ export const UsersAndBillingView: React.FC<{
               )}
             </tbody>
           </table>
+        </div>
+      )}
+
+      {showBulkLifetime && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
+          <div className="glass-card w-full max-w-lg p-5">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="flex items-center gap-2 text-base font-semibold">
+                <Gift className="h-4 w-4 text-emerald-400" /> Grant Free Lifetime Access (Bulk)
+              </h2>
+              <button
+                type="button"
+                onClick={() => setShowBulkLifetime(false)}
+                className="rounded border border-slate-500/25 px-2.5 py-1 text-xs"
+              >
+                Close
+              </button>
+            </div>
+            <p className="mb-3 text-xs text-muted">
+              Paste any number of registered user emails or phone numbers (separated by commas or new lines) to unlock free lifetime protection immediately.
+            </p>
+            <form onSubmit={handleBulkIdentifiersGrant} className="space-y-3 text-xs">
+              <textarea
+                rows={5}
+                required
+                placeholder={'user1@example.com\n+254712345678\nuser2@example.com'}
+                value={bulkIdentifiersText}
+                onChange={(e) => setBulkIdentifiersText(e.target.value)}
+                className="field-input w-full font-mono"
+              />
+              <input
+                placeholder="Optional note (e.g. Early Adopters / Corporate Fleet)"
+                value={bulkNote}
+                onChange={(e) => setBulkNote(e.target.value)}
+                className="field-input w-full"
+              />
+              <button
+                type="submit"
+                className="w-full rounded-lg bg-emerald-600 py-2.5 font-semibold text-white hover:bg-emerald-500"
+              >
+                Grant Free Lifetime Access
+              </button>
+            </form>
+          </div>
         </div>
       )}
 
@@ -944,7 +1327,7 @@ export const SystemSettingsView: React.FC<{
   useEffect(() => {
     void Promise.all([
       enterpriseApi.getSystemSettings(token),
-      adminApi.getOverview(token).then((o) => o.billingSettings),
+      adminApi.getBillingSettings(token),
     ]).then(([s, b]) => {
       setSys(s);
       setBilling(b);
@@ -1084,9 +1467,18 @@ export const SystemSettingsView: React.FC<{
         onSubmit={async (e) => {
           e.preventDefault();
           try {
-            const updated = await adminApi.updateBillingSettings(token, billing);
+            const updated = await adminApi.updateBillingSettings(token, {
+              feeKes: billing.feeKes,
+              feeUsd: billing.feeUsd,
+              defaultTrialDays: billing.defaultTrialDays,
+              mpesaPaybill: billing.mpesaPaybill,
+              mpesaAccountName: billing.mpesaAccountName,
+              mpesaInstructions: billing.mpesaInstructions,
+              bankTransferInstructions: billing.bankTransferInstructions,
+              usdPaymentLink: billing.usdPaymentLink,
+            });
             setBilling(updated);
-            onNotify('One-time fee & M-Pesa/Transfer billing settings saved.');
+            onNotify('One-time fee & billing settings saved.');
           } catch (err) {
             onNotify((err as Error).message);
           }
@@ -1174,6 +1566,544 @@ export const SystemSettingsView: React.FC<{
           </button>
         )}
       </form>
+    </div>
+  );
+};
+
+// ============================================================================
+// 6. M-PESA STK PUSH & PAYMENT API CONFIGURATION
+// ============================================================================
+
+export const MpesaSettingsView: React.FC<{
+  token: string;
+  isSuperAdmin: boolean;
+  onNotify: (msg: string) => void;
+}> = ({ token, isSuperAdmin, onNotify }) => {
+  const [settings, setSettings] = useState<BillingSettings | null>(null);
+  const [payments, setPayments] = useState<AdminPayment[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{
+    ok: boolean;
+    environment: string;
+    message: string;
+  } | null>(null);
+
+  // Editable form state
+  const [feeKes, setFeeKes] = useState(100);
+  const [feeUsd, setFeeUsd] = useState(1);
+  const [defaultTrialDays, setDefaultTrialDays] = useState(30);
+  const [mpesaAccountName, setMpesaAccountName] = useState('MULIKA MWIZI');
+
+  const [mpesaEnv, setMpesaEnv] = useState<'production' | 'sandbox'>('production');
+  const [mpesaTransactionType, setMpesaTransactionType] = useState<string>(
+    'CustomerPayBillOnline',
+  );
+  const [mpesaShortcode, setMpesaShortcode] = useState('');
+  const [mpesaPartyB, setMpesaPartyB] = useState('');
+  const [mpesaCallbackUrl, setMpesaCallbackUrl] = useState(
+    'https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback',
+  );
+
+  // Secret inputs — blank means keep existing encrypted credential on server
+  const [consumerKey, setConsumerKey] = useState('');
+  const [consumerSecret, setConsumerSecret] = useState('');
+  const [passkey, setPasskey] = useState('');
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [cfg, payRes] = await Promise.all([
+        adminApi.getBillingSettings(token),
+        adminApi.listPayments(token, 'ALL'),
+      ]);
+      setSettings(cfg);
+      setPayments(payRes.payments);
+      setFeeKes(cfg.feeKes);
+      setFeeUsd(cfg.feeUsd);
+      setDefaultTrialDays(cfg.defaultTrialDays);
+      setMpesaAccountName(cfg.mpesaAccountName || 'MULIKA MWIZI');
+      setMpesaEnv(cfg.mpesaEnv === 'sandbox' ? 'sandbox' : 'production');
+      setMpesaTransactionType(cfg.mpesaTransactionType || 'CustomerPayBillOnline');
+      setMpesaShortcode(cfg.mpesaShortcode || cfg.mpesaPaybill || '');
+      setMpesaPartyB(cfg.mpesaPartyB || '');
+      setMpesaCallbackUrl(
+        cfg.mpesaCallbackUrl || 'https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback',
+      );
+    } catch (err) {
+      onNotify((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, [token, onNotify]);
+
+  useEffect(() => {
+    void loadAll();
+  }, [loadAll]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setTestResult(null);
+    try {
+      const payload = {
+        feeKes: Number(feeKes) || 100,
+        feeUsd: Number(feeUsd) || 1,
+        defaultTrialDays: Number(defaultTrialDays) || 30,
+        mpesaAccountName: mpesaAccountName.trim() || 'MULIKA MWIZI',
+        mpesaEnv,
+        mpesaTransactionType,
+        mpesaShortcode: mpesaShortcode.trim(),
+        mpesaPaybill: mpesaShortcode.trim(),
+        mpesaPartyB: mpesaPartyB.trim() || mpesaShortcode.trim(),
+        mpesaCallbackUrl: mpesaCallbackUrl.trim(),
+        ...(consumerKey.trim() ? { mpesaConsumerKey: consumerKey.trim() } : {}),
+        ...(consumerSecret.trim() ? { mpesaConsumerSecret: consumerSecret.trim() } : {}),
+        ...(passkey.trim() ? { mpesaPasskey: passkey.trim() } : {}),
+      };
+      const updated = await adminApi.updateBillingSettings(token, payload);
+      setSettings(updated);
+      setConsumerKey('');
+      setConsumerSecret('');
+      setPasskey('');
+      onNotify('M-Pesa Daraja API & pricing settings saved securely (AES-256 encrypted).');
+    } catch (err) {
+      onNotify((err as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await adminApi.testMpesaConnection(token);
+      setTestResult(res);
+      onNotify(res.message);
+    } catch (err) {
+      const msg = (err as Error).message;
+      setTestResult({ ok: false, environment: mpesaEnv, message: msg });
+      onNotify(msg);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  if (loading && !settings) {
+    return (
+      <div className="glass-card p-8 text-center text-xs text-muted">
+        Loading M-Pesa API configuration...
+      </div>
+    );
+  }
+
+  const mpesaPayments = payments.filter(
+    (p) => p.method === 'MPESA_STK' || p.method === 'MPESA_MANUAL',
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* Header & Live Configuration Badge */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-semibold">
+            <Smartphone className="h-5 w-5 text-emerald-400" />
+            M-Pesa STK Push &amp; Payment API
+          </h1>
+          <p className="text-xs text-muted">
+            Configure Safaricom Daraja M-Pesa API credentials, license fee, and default trial period.
+            Secrets are encrypted with AES-256-GCM on the server and never returned to the browser.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
+              settings?.mpesaStkConfigured
+                ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
+                : 'border border-amber-400/40 bg-amber-500/15 text-amber-300'
+            }`}
+          >
+            {settings?.mpesaStkConfigured ? (
+              <>
+                <CheckCircle2 className="h-3.5 w-3.5" /> M-Pesa API Ready (
+                {(settings.mpesaEnv || 'production').toUpperCase()})
+              </>
+            ) : (
+              <>
+                <AlertCircle className="h-3.5 w-3.5" /> Incomplete M-Pesa API Setup
+              </>
+            )}
+          </span>
+          <button
+            type="button"
+            disabled={testing}
+            onClick={() => void handleTestConnection()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+          >
+            <Zap className="h-3.5 w-3.5" />
+            {testing ? 'Testing Safaricom...' : 'Test Safaricom Connection'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void loadAll()}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-500/25 px-3 py-1.5 text-xs font-medium hover:bg-white/5"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        </div>
+      </div>
+
+      {testResult && (
+        <div
+          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+            testResult.ok
+              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
+              : 'border-red-400/40 bg-red-500/15 text-red-200'
+          }`}
+        >
+          {testResult.ok ? (
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+          ) : (
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+          )}
+          <div>
+            <p className="font-semibold">
+              Safaricom Daraja ({testResult.environment.toUpperCase()}):{' '}
+              {testResult.ok ? 'Connection Verified' : 'Connection Failed'}
+            </p>
+            <p className="mt-0.5 opacity-90">{testResult.message}</p>
+          </div>
+        </div>
+      )}
+
+      {/* Configuration Form */}
+      <form onSubmit={handleSave} className="space-y-4 text-xs">
+        {/* Section 1: Pricing & Trial Defaults */}
+        <div className="glass-card space-y-4 p-5">
+          <div className="flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <CreditCard className="h-4 w-4 text-sky-400" />
+              License Pricing &amp; Default Trial Period
+            </h2>
+            <span className="text-[11px] text-muted">
+              Applied immediately on the mobile app Payment screen
+            </span>
+          </div>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1">
+              <span className="text-muted">Kenya One-Time Fee (KES)</span>
+              <input
+                disabled={!isSuperAdmin}
+                type="number"
+                min={1}
+                value={feeKes}
+                onChange={(e) => setFeeKes(Number(e.target.value))}
+                className="field-input w-full font-mono"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-muted">International Fee (USD $)</span>
+              <input
+                disabled={!isSuperAdmin}
+                type="number"
+                min={0.5}
+                step="0.5"
+                value={feeUsd}
+                onChange={(e) => setFeeUsd(Number(e.target.value))}
+                className="field-input w-full font-mono"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-muted">Default Free Trial (Days)</span>
+              <input
+                disabled={!isSuperAdmin}
+                type="number"
+                min={1}
+                max={365}
+                value={defaultTrialDays}
+                onChange={(e) => setDefaultTrialDays(Number(e.target.value))}
+                className="field-input w-full font-mono"
+              />
+            </label>
+            <label className="space-y-1">
+              <span className="text-muted">M-Pesa Account Reference</span>
+              <input
+                disabled={!isSuperAdmin}
+                maxLength={12}
+                value={mpesaAccountName}
+                onChange={(e) => setMpesaAccountName(e.target.value)}
+                placeholder="MULIKA MWIZI"
+                className="field-input w-full uppercase"
+              />
+            </label>
+          </div>
+        </div>
+
+        {/* Section 2: Safaricom Daraja API Credentials */}
+        <div className="glass-card space-y-4 p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <KeyRound className="h-4 w-4 text-emerald-400" />
+              Safaricom M-Pesa Daraja API Credentials
+            </h2>
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-800/70 px-2.5 py-1 text-[10px] text-slate-300">
+              <Lock className="h-3 w-3 text-emerald-400" /> AES-256-GCM Encrypted at Rest
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1">
+              <span className="text-muted">Safaricom Environment</span>
+              <select
+                disabled={!isSuperAdmin}
+                value={mpesaEnv}
+                onChange={(e) =>
+                  setMpesaEnv(e.target.value === 'sandbox' ? 'sandbox' : 'production')
+                }
+                className="field-input w-full"
+              >
+                <option value="production">Production (Live — api.safaricom.co.ke)</option>
+                <option value="sandbox">Sandbox (Testing — sandbox.safaricom.co.ke)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted">Transaction Type</span>
+              <select
+                disabled={!isSuperAdmin}
+                value={mpesaTransactionType}
+                onChange={(e) => setMpesaTransactionType(e.target.value)}
+                className="field-input w-full"
+              >
+                <option value="CustomerPayBillOnline">PayBill (CustomerPayBillOnline)</option>
+                <option value="CustomerBuyGoodsOnline">Buy Goods / Till (CustomerBuyGoodsOnline)</option>
+              </select>
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted">Business Shortcode / Store No.</span>
+              <input
+                disabled={!isSuperAdmin}
+                value={mpesaShortcode}
+                onChange={(e) => setMpesaShortcode(e.target.value)}
+                placeholder="e.g. 174379 or Paybill/HO Store"
+                className="field-input w-full font-mono"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <span className="text-muted">Party B / Till Number (Optional)</span>
+              <input
+                disabled={!isSuperAdmin}
+                value={mpesaPartyB}
+                onChange={(e) => setMpesaPartyB(e.target.value)}
+                placeholder="Defaults to Shortcode if blank"
+                className="field-input w-full font-mono"
+              />
+            </label>
+          </div>
+
+          <label className="block space-y-1">
+            <span className="text-muted">Safaricom STK Callback URL (HTTPS required)</span>
+            <div className="flex gap-2">
+              <input
+                disabled={!isSuperAdmin}
+                value={mpesaCallbackUrl}
+                onChange={(e) => setMpesaCallbackUrl(e.target.value)}
+                placeholder="https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback"
+                className="field-input flex-1 font-mono"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(mpesaCallbackUrl);
+                  onNotify('Copied M-Pesa callback URL.');
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-500/30 px-3 py-2 text-xs hover:bg-white/5"
+              >
+                <Copy className="h-3.5 w-3.5" /> Copy
+              </button>
+            </div>
+          </label>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <label className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-muted">Daraja Consumer Key</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    settings?.hasConsumerKey
+                      ? 'bg-emerald-500/20 text-emerald-400'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {settings?.hasConsumerKey ? 'Saved' : 'Missing'}
+                </span>
+              </div>
+              <input
+                disabled={!isSuperAdmin}
+                type="password"
+                autoComplete="new-password"
+                value={consumerKey}
+                onChange={(e) => setConsumerKey(e.target.value)}
+                placeholder={
+                  settings?.hasConsumerKey
+                    ? 'Configured — leave blank to keep existing'
+                    : 'Paste Safaricom Consumer Key'
+                }
+                className="field-input w-full font-mono"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-muted">Daraja Consumer Secret</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    settings?.hasConsumerSecret
+                      ? 'bg-emerald-500/20 text-emerald-400'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {settings?.hasConsumerSecret ? 'Saved' : 'Missing'}
+                </span>
+              </div>
+              <input
+                disabled={!isSuperAdmin}
+                type="password"
+                autoComplete="new-password"
+                value={consumerSecret}
+                onChange={(e) => setConsumerSecret(e.target.value)}
+                placeholder={
+                  settings?.hasConsumerSecret
+                    ? 'Configured — leave blank to keep existing'
+                    : 'Paste Safaricom Consumer Secret'
+                }
+                className="field-input w-full font-mono"
+              />
+            </label>
+
+            <label className="space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="text-muted">Lipa Na M-Pesa Online Passkey</span>
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                    settings?.hasPasskey
+                      ? 'bg-emerald-500/20 text-emerald-400'
+                      : 'bg-amber-500/20 text-amber-300'
+                  }`}
+                >
+                  {settings?.hasPasskey ? 'Saved' : 'Missing'}
+                </span>
+              </div>
+              <input
+                disabled={!isSuperAdmin}
+                type="password"
+                autoComplete="new-password"
+                value={passkey}
+                onChange={(e) => setPasskey(e.target.value)}
+                placeholder={
+                  settings?.hasPasskey
+                    ? 'Configured — leave blank to keep existing'
+                    : 'Paste Safaricom Online Passkey'
+                }
+                className="field-input w-full font-mono"
+              />
+            </label>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <p className="text-[11px] text-muted">
+              Once saved, users on the mobile app enter their phone number, confirm their M-Pesa PIN,
+              and their lifetime license is automatically activated via callback &amp; live status verification.
+            </p>
+            {isSuperAdmin ? (
+              <button
+                type="submit"
+                disabled={saving}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                {saving ? 'Saving Credentials...' : 'Save M-Pesa API Settings'}
+              </button>
+            ) : (
+              <span className="text-[11px] text-amber-300">
+                Only Super Admins can edit M-Pesa API credentials.
+              </span>
+            )}
+          </div>
+        </div>
+      </form>
+
+      {/* Section 3: Recent M-Pesa Transactions */}
+      <div className="glass-card overflow-x-auto">
+        <div className="flex items-center justify-between border-b border-slate-500/20 px-4 py-3">
+          <h2 className="text-sm font-semibold">
+            Recent M-Pesa Transactions ({mpesaPayments.length})
+          </h2>
+          <span className="text-[11px] text-muted">
+            Completed M-Pesa transactions activate PAID_LIFETIME automatically
+          </span>
+        </div>
+        <table className="w-full text-left text-xs">
+          <thead>
+            <tr className="border-b border-slate-500/20 text-muted">
+              <th className="p-3 font-medium">User</th>
+              <th className="p-3 font-medium">M-Pesa Phone</th>
+              <th className="p-3 font-medium">Amount</th>
+              <th className="p-3 font-medium">Receipt / Ref</th>
+              <th className="p-3 font-medium">Status</th>
+              <th className="p-3 font-medium">Date</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-500/15">
+            {mpesaPayments.map((p) => (
+              <tr key={p.id} className="hover:bg-white/5">
+                <td className="p-3">
+                  <p className="font-semibold">{p.user?.fullName ?? '—'}</p>
+                  <p className="text-[11px] text-muted">{p.user?.email ?? ''}</p>
+                </td>
+                <td className="p-3 font-mono">{p.payerPhone ?? p.user?.phoneNumber ?? '—'}</td>
+                <td className="p-3 font-mono font-semibold">
+                  {p.currency} {p.amount}
+                </td>
+                <td className="p-3 font-mono">
+                  {p.transactionRef ?? <span className="text-muted">Awaiting PIN</span>}
+                </td>
+                <td className="p-3">
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                      p.status === 'COMPLETED'
+                        ? 'bg-emerald-500/20 text-emerald-400'
+                        : p.status === 'PENDING'
+                          ? 'bg-amber-500/20 text-amber-300'
+                          : 'bg-red-500/20 text-red-400'
+                    }`}
+                  >
+                    {p.status}
+                  </span>
+                  {p.notes && (
+                    <p className="mt-0.5 max-w-[220px] truncate text-[10px] text-muted" title={p.notes}>
+                      {p.notes}
+                    </p>
+                  )}
+                </td>
+                <td className="p-3 text-muted">{new Date(p.createdAt).toLocaleString()}</td>
+              </tr>
+            ))}
+            {mpesaPayments.length === 0 && (
+              <tr>
+                <td colSpan={6} className="p-8 text-center text-muted">
+                  No M-Pesa transactions yet. Once users pay from the mobile app, receipts appear here automatically.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 };

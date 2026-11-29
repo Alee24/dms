@@ -70,3 +70,16 @@ export interface DeviceOverview {
   } | null;
   incidentCount: number;
 }
+
+export interface RecoveryPhoto {
+  id: string;
+  clientPhotoId: string;
+  incidentId: string | null;
+  triggerReason: string;
+  mimeType: string;
+  imageDataUrl: string;
+  byteSize: number;
+  batteryPercent: number | null;
+  recordedAt: string;
+  uploadedAt: string;
+}

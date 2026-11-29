@@ -27,9 +27,13 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.biometric.BiometricManager
+import androidx.biometric.BiometricPrompt
+import androidx.core.content.ContextCompat
 import ke.co.kkdes.dms.R
 import ke.co.kkdes.dms.admin.DeviceLockManager
 import ke.co.kkdes.dms.crypto.CryptographicAuthManager
+import ke.co.kkdes.dms.service.LostModeForegroundService
 import ke.co.kkdes.dms.state.AlarmConfig
 import ke.co.kkdes.dms.state.ProtectionMode
 import ke.co.kkdes.dms.state.ProtectionStateStore
@@ -72,12 +76,15 @@ class LostModeOverlayActivity : AppCompatActivity() {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true)
-            // Turn screen on immediately in Direct Boot after a reboot; otherwise stay dark until woken
-            setTurnScreenOn(!stateStore.isUserUnlocked())
+            setTurnScreenOn(true)
         } else {
             @Suppress("DEPRECATION")
-            window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED)
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
         }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         // Block Back button completely while Lost Mode is active
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -105,6 +112,17 @@ class LostModeOverlayActivity : AppCompatActivity() {
         // Engage official Android Enterprise Lock Task Mode (blocks Power-Off menu, Quick Settings, Home, Recents)
         if (lockManager.isDeviceOwner()) {
             runCatching { startLockTask() }
+        }
+
+        if (intent?.getBooleanExtra(EXTRA_PROMPT_BIOMETRIC, false) == true) {
+            window.decorView.postDelayed({ launchBiometricOwnerPrompt() }, 250L)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_PROMPT_BIOMETRIC, false)) {
+            launchBiometricOwnerPrompt()
         }
     }
 
@@ -177,16 +195,91 @@ class LostModeOverlayActivity : AppCompatActivity() {
             stateStore.getProtectionMode() == ProtectionMode.LOST_MODE &&
             !stateStore.isDemoModeEnabled()
         ) {
-            lockManager.lockDeviceNow()
-            val relaunch = Intent(this, LostModeOverlayActivity::class.java).apply {
-                addFlags(
-                    Intent.FLAG_ACTIVITY_NEW_TASK or
-                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
-                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+            reassertLockdown()
+        }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!authorizedExit &&
+            stateStore.getProtectionMode() == ProtectionMode.LOST_MODE &&
+            !stateStore.isDemoModeEnabled()
+        ) {
+            // Immediately re-assert the top-level TYPE_APPLICATION_OVERLAY shield so Home/Recents cannot be used
+            runCatching {
+                startService(
+                    Intent(this, LostModeForegroundService::class.java).apply {
+                        action = LostModeForegroundService.ACTION_REASSERT_OVERLAY
+                    }
                 )
             }
-            runCatching { startActivity(relaunch) }
         }
+    }
+
+    private fun reassertLockdown() {
+        lockManager.lockDeviceNow()
+        runCatching {
+            startService(
+                Intent(this, LostModeForegroundService::class.java).apply {
+                    action = LostModeForegroundService.ACTION_REASSERT_OVERLAY
+                }
+            )
+        }
+        val relaunch = Intent(this, LostModeOverlayActivity::class.java).apply {
+            addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+            )
+        }
+        runCatching { startActivity(relaunch) }
+    }
+
+    private fun launchBiometricOwnerPrompt() {
+        val authenticators =
+            BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                BiometricManager.Authenticators.DEVICE_CREDENTIAL
+
+        val canAuth = BiometricManager.from(this).canAuthenticate(authenticators)
+        if (canAuth != BiometricManager.BIOMETRIC_SUCCESS) {
+            Toast.makeText(
+                this,
+                "Device biometrics/lock not available yet. Enter your Deactivation Key or Recovery PIN.",
+                Toast.LENGTH_LONG
+            ).show()
+            return
+        }
+
+        val executor = ContextCompat.getMainExecutor(this)
+        val prompt = BiometricPrompt(
+            this,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    completeAuthorizedUnlock("BIOMETRIC_OR_DEVICE_LOCK")
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    // User cancelled or failed — re-assert persistent overlay shield immediately
+                    runCatching {
+                        startService(
+                            Intent(this@LostModeOverlayActivity, LostModeForegroundService::class.java).apply {
+                                action = LostModeForegroundService.ACTION_REASSERT_OVERLAY
+                            }
+                        )
+                    }
+                }
+            }
+        )
+
+        val promptInfo = BiometricPrompt.PromptInfo.Builder()
+            .setTitle("Owner Verification — DMS Mulika Mwizi")
+            .setSubtitle("Verify your fingerprint, face, or phone screen lock to stop the alarm")
+            .setAllowedAuthenticators(authenticators)
+            .build()
+
+        runCatching { prompt.authenticate(promptInfo) }
     }
 
     override fun onDestroy() {
@@ -352,6 +445,24 @@ class LostModeOverlayActivity : AppCompatActivity() {
         }
         root.addView(unlockBtn)
 
+        // Biometric / Device Screen Lock Owner Unlock Button
+        val bioBtnBg = GradientDrawable().apply {
+            setColor(Color.parseColor("#0F766E"))
+            cornerRadius = 56f
+        }
+        val bioBtn = Button(this).apply {
+            text = "Unlock With Biometrics / Phone Lock"
+            setTextColor(Color.parseColor("#F8FAFC"))
+            background = bioBtnBg
+            setPadding(32, 22, 32, 22)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 14 }
+            setOnClickListener { launchBiometricOwnerPrompt() }
+        }
+        root.addView(bioBtn)
+
         // Emergency Call Button (always unobstructed for safety compliance)
         val emergencyBtnBg = GradientDrawable().apply {
             setColor(Color.parseColor("#7F1D1D"))
@@ -393,5 +504,6 @@ class LostModeOverlayActivity : AppCompatActivity() {
 
     companion object {
         const val ACTION_CLOSE_OVERLAY = "ke.co.kkdes.dms.action.CLOSE_LOST_MODE_OVERLAY"
+        const val EXTRA_PROMPT_BIOMETRIC = "ke.co.kkdes.dms.extra.PROMPT_BIOMETRIC"
     }
 }

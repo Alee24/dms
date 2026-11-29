@@ -341,6 +341,29 @@ export class PortalService {
     };
   }
 
+  async getPhotos(deviceDbId: string, limit = 24) {
+    const photos = await this.prisma.recoveryPhoto.findMany({
+      where: { deviceId: deviceDbId },
+      orderBy: { recordedAt: 'desc' },
+      take: limit,
+    });
+
+    return {
+      photos: photos.map((p) => ({
+        id: p.id,
+        clientPhotoId: p.clientPhotoId,
+        incidentId: p.incidentId,
+        triggerReason: p.triggerReason,
+        mimeType: p.mimeType,
+        imageDataUrl: `data:${p.mimeType};base64,${p.imageBase64}`,
+        byteSize: p.byteSize,
+        batteryPercent: p.batteryPercent,
+        recordedAt: p.recordedAt.toISOString(),
+        uploadedAt: p.uploadedAt.toISOString(),
+      })),
+    };
+  }
+
   async getIncidentReport(deviceDbId: string, incidentId: string) {
     const incident = await this.prisma.recoveryIncident.findFirst({
       where: {

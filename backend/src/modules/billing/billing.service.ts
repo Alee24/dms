@@ -2,14 +2,17 @@ import {
   BadRequestException,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import {
   ActorType,
+  CouponBenefitType,
   LicenseStatus,
   PaymentMethod,
   PaymentStatus,
   User,
 } from '@prisma/client';
+import { decryptSensitiveField } from '../../common/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import { serializeUser } from '../auth/auth.service';
 import { InitiateMpesaStkDto, SubmitManualPaymentDto } from './billing.dto';
@@ -67,21 +70,161 @@ export class BillingService {
     });
   }
 
-  async getPublicBillingConfig() {
+  private safeDecrypt(enc: string | null | undefined): string {
+    if (!enc) return '';
+    try {
+      return decryptSensitiveField(enc).trim();
+    } catch {
+      return '';
+    }
+  }
+
+  private async getEffectiveMpesaConfig() {
     const cfg = await this.getOrCreateBillingSettings();
-    const stkConfigured = Boolean(
-      process.env.MPESA_CONSUMER_KEY &&
-        process.env.MPESA_CONSUMER_SECRET &&
-        process.env.MPESA_SHORTCODE &&
-        process.env.MPESA_PASSKEY,
-    );
+    const consumerKey =
+      this.safeDecrypt(cfg.mpesaConsumerKeyEnc) ||
+      (process.env.MPESA_CONSUMER_KEY ?? '').trim();
+    const consumerSecret =
+      this.safeDecrypt(cfg.mpesaConsumerSecretEnc) ||
+      (process.env.MPESA_CONSUMER_SECRET ?? '').trim();
+    const passkey =
+      this.safeDecrypt(cfg.mpesaPasskeyEnc) ||
+      (process.env.MPESA_PASSKEY ?? '').trim();
+    const shortcode = (
+      cfg.mpesaShortcode ||
+      cfg.mpesaPaybill ||
+      process.env.MPESA_SHORTCODE ||
+      ''
+    ).trim();
+    const partyB = (
+      cfg.mpesaPartyB ||
+      process.env.MPESA_PARTY_B ||
+      shortcode
+    ).trim();
+    const env = (
+      cfg.mpesaEnv ||
+      process.env.MPESA_ENV ||
+      'production'
+    ).toLowerCase() === 'sandbox'
+      ? 'sandbox'
+      : 'production';
+    const transactionType = (
+      cfg.mpesaTransactionType ||
+      process.env.MPESA_TRANSACTION_TYPE ||
+      'CustomerPayBillOnline'
+    ).trim();
+    const callbackUrl = (
+      cfg.mpesaCallbackUrl ||
+      process.env.MPESA_CALLBACK_URL ||
+      `https://${process.env.APP_DOMAIN || 'mulika.kkdes.co.ke'}/api/v1/billing/mpesa/callback`
+    ).trim();
+    const baseUrl =
+      env === 'sandbox'
+        ? 'https://sandbox.safaricom.co.ke'
+        : 'https://api.safaricom.co.ke';
+
+    return {
+      cfg,
+      env,
+      baseUrl,
+      consumerKey,
+      consumerSecret,
+      passkey,
+      shortcode,
+      partyB,
+      transactionType,
+      callbackUrl,
+      configured: Boolean(consumerKey && consumerSecret && shortcode && passkey),
+    };
+  }
+
+  async getAdminBillingSettings() {
+    const eff = await this.getEffectiveMpesaConfig();
+    const { cfg } = eff;
+    return {
+      id: cfg.id,
+      feeKes: cfg.feeKes,
+      feeUsd: cfg.feeUsd,
+      defaultTrialDays: cfg.defaultTrialDays,
+      mpesaEnv: eff.env,
+      mpesaShortcode: eff.shortcode,
+      mpesaPartyB: eff.partyB,
+      mpesaTransactionType: eff.transactionType,
+      mpesaCallbackUrl: eff.callbackUrl,
+      mpesaPaybill: eff.shortcode,
+      mpesaAccountName: cfg.mpesaAccountName,
+      mpesaInstructions: cfg.mpesaInstructions,
+      bankTransferInstructions: cfg.bankTransferInstructions,
+      usdPaymentLink: cfg.usdPaymentLink,
+      hasConsumerKey: Boolean(eff.consumerKey),
+      hasConsumerSecret: Boolean(eff.consumerSecret),
+      hasPasskey: Boolean(eff.passkey),
+      mpesaStkConfigured: eff.configured,
+      updatedAt: cfg.updatedAt,
+    };
+  }
+
+  async testMpesaOAuthConnection() {
+    const eff = await this.getEffectiveMpesaConfig();
+    if (!eff.consumerKey || !eff.consumerSecret) {
+      return {
+        ok: false,
+        environment: eff.env,
+        message: 'Consumer Key and Consumer Secret are required before testing Safaricom connection.',
+      };
+    }
+    try {
+      const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
+      const tokenRes = await fetch(
+        `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+        { headers: { Authorization: `Basic ${authBasic}` } },
+      );
+      if (!tokenRes.ok) {
+        const bodyText = await tokenRes.text();
+        return {
+          ok: false,
+          environment: eff.env,
+          message: `Safaricom Daraja rejected credentials (HTTP ${tokenRes.status}): ${bodyText.slice(0, 180)}`,
+        };
+      }
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        return {
+          ok: false,
+          environment: eff.env,
+          message: 'Safaricom responded without an access token.',
+        };
+      }
+      return {
+        ok: true,
+        environment: eff.env,
+        shortcode: eff.shortcode,
+        passkeyConfigured: Boolean(eff.passkey),
+        message: `Connected successfully to Safaricom M-Pesa Daraja (${eff.env.toUpperCase()})!${
+          eff.passkey && eff.shortcode
+            ? ' Ready to send live payment prompts.'
+            : ' Please also save Shortcode and Passkey to send payment prompts.'
+        }`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        environment: eff.env,
+        message: `Network error reaching Safaricom Daraja: ${(err as Error).message}`,
+      };
+    }
+  }
+
+  async getPublicBillingConfig() {
+    const eff = await this.getEffectiveMpesaConfig();
+    const { cfg } = eff;
 
     return {
       feeKes: cfg.feeKes,
       feeUsd: cfg.feeUsd,
       defaultTrialDays: cfg.defaultTrialDays,
-      mpesaStkConfigured: stkConfigured,
-      mpesaPaybill: cfg.mpesaPaybill || process.env.MPESA_SHORTCODE || '',
+      mpesaStkConfigured: eff.configured,
+      mpesaPaybill: eff.shortcode,
       mpesaAccountName: cfg.mpesaAccountName,
       mpesaInstructions: cfg.mpesaInstructions,
       bankTransferInstructions: cfg.bankTransferInstructions,
@@ -90,46 +233,32 @@ export class BillingService {
   }
 
   async initiateMpesaStkPush(user: User, dto: InitiateMpesaStkDto) {
-    const cfg = await this.getOrCreateBillingSettings();
+    const eff = await this.getEffectiveMpesaConfig();
+    const { cfg } = eff;
     const amount = Math.max(1, Math.round(cfg.feeKes));
     const msisdn = formatKenyaMsisdn(dto.phoneNumber);
 
-    const consumerKey = process.env.MPESA_CONSUMER_KEY?.trim();
-    const consumerSecret = process.env.MPESA_CONSUMER_SECRET?.trim();
-    const shortcode = (process.env.MPESA_SHORTCODE || cfg.mpesaPaybill).trim();
-    const passkey = process.env.MPESA_PASSKEY?.trim();
-    const callbackUrl =
-      process.env.MPESA_CALLBACK_URL?.trim() ||
-      `https://${process.env.APP_DOMAIN || 'mulika.kkdes.co.ke'}/api/v1/billing/mpesa/callback`;
-
-    if (!consumerKey || !consumerSecret || !shortcode || !passkey) {
+    if (!eff.configured) {
       return {
         stkSent: false,
-        mode: 'MANUAL_FALLBACK',
+        mode: 'NOT_CONFIGURED',
         amount,
         currency: 'KES',
-        mpesaPaybill: shortcode,
+        mpesaPaybill: eff.shortcode,
         mpesaAccountName: cfg.mpesaAccountName,
         message:
-          'Automated M-Pesa STK Push credentials are not yet configured on this server. Please send KES ' +
-          amount +
-          ' using the M-Pesa details shown and submit your M-Pesa confirmation code below.',
+          'M-Pesa payment API is not yet configured by the administrator. Please contact support or redeem a free coupon code.',
       };
     }
 
-    const baseUrl =
-      (process.env.MPESA_ENV ?? 'production').toLowerCase() === 'sandbox'
-        ? 'https://sandbox.safaricom.co.ke'
-        : 'https://api.safaricom.co.ke';
-
-    const authBasic = Buffer.from(`${consumerKey}:${consumerSecret}`).toString('base64');
+    const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
     const tokenRes = await fetch(
-      `${baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+      `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
       { headers: { Authorization: `Basic ${authBasic}` } },
     );
     if (!tokenRes.ok) {
       throw new BadRequestException(
-        'Could not authenticate with Safaricom M-Pesa Daraja API. Check server M-Pesa credentials or use Manual M-Pesa submission.',
+        'Could not authenticate with Safaricom M-Pesa API. Please verify M-Pesa API settings in the Admin Console.',
       );
     }
     const tokenJson = (await tokenRes.json()) as { access_token?: string };
@@ -138,26 +267,23 @@ export class BillingService {
     }
 
     const timestamp = mpesaTimestamp();
-    const password = Buffer.from(`${shortcode}${passkey}${timestamp}`).toString('base64');
-    const txType =
-      (process.env.MPESA_TRANSACTION_TYPE ?? 'CustomerPayBillOnline').trim();
-    const partyB = (process.env.MPESA_PARTY_B || shortcode).trim();
+    const password = Buffer.from(`${eff.shortcode}${eff.passkey}${timestamp}`).toString('base64');
 
     const stkBody = {
-      BusinessShortCode: shortcode,
+      BusinessShortCode: eff.shortcode,
       Password: password,
       Timestamp: timestamp,
-      TransactionType: txType,
+      TransactionType: eff.transactionType,
       Amount: amount,
       PartyA: msisdn,
-      PartyB: partyB,
+      PartyB: eff.partyB,
       PhoneNumber: msisdn,
-      CallBackURL: callbackUrl,
+      CallBackURL: eff.callbackUrl,
       AccountReference: (cfg.mpesaAccountName || 'MULIKA').slice(0, 12),
-      TransactionDesc: 'Mulika Mwizi One-Time License',
+      TransactionDesc: 'DMS Mulika Mwizi Lifetime License',
     };
 
-    const stkRes = await fetch(`${baseUrl}/mpesa/stkpush/v1/processrequest`, {
+    const stkRes = await fetch(`${eff.baseUrl}/mpesa/stkpush/v1/processrequest`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${tokenJson.access_token}`,
@@ -179,7 +305,7 @@ export class BillingService {
       throw new BadRequestException(
         stkData.errorMessage ||
           stkData.ResponseDescription ||
-          'M-Pesa STK Push request was rejected by Safaricom.',
+          'M-Pesa payment prompt was rejected by Safaricom.',
       );
     }
 
@@ -193,7 +319,7 @@ export class BillingService {
         payerPhone: `+${msisdn}`,
         checkoutRequestId: stkData.CheckoutRequestID,
         merchantRequestId: stkData.MerchantRequestID,
-        notes: stkData.CustomerMessage ?? 'STK Push sent to phone',
+        notes: stkData.CustomerMessage ?? 'M-Pesa prompt sent to phone',
       },
     });
 
@@ -214,6 +340,145 @@ export class BillingService {
       message:
         stkData.CustomerMessage ||
         `M-Pesa prompt sent to +${msisdn} for KES ${amount}. Enter your M-Pesa PIN to activate lifetime protection.`,
+    };
+  }
+
+  /**
+   * Checks local payment status (updated by Safaricom callback) and, if still PENDING,
+   * actively queries Safaricom's Daraja STK Query endpoint so activation happens immediately
+   * even if the webhook callback is delayed.
+   */
+  async checkMpesaPaymentStatus(user: User, checkoutRequestId: string) {
+    const payment = await this.prisma.payment.findFirst({
+      where: {
+        checkoutRequestId: checkoutRequestId.trim(),
+        userId: user.id,
+      },
+    });
+    if (!payment) {
+      throw new NotFoundException('M-Pesa transaction not found for this account.');
+    }
+
+    // Already finalized by callback
+    if (payment.status === PaymentStatus.COMPLETED) {
+      const freshUser = await this.prisma.user.findUniqueOrThrow({ where: { id: user.id } });
+      return {
+        status: 'COMPLETED',
+        activated: true,
+        receipt: payment.transactionRef,
+        message: 'Payment confirmed! Lifetime protection is now active.',
+        user: serializeUser(freshUser),
+      };
+    }
+
+    if (payment.status === PaymentStatus.FAILED || payment.status === PaymentStatus.REJECTED) {
+      return {
+        status: payment.status,
+        activated: false,
+        message: payment.notes || 'M-Pesa payment was cancelled or failed.',
+      };
+    }
+
+    // Still PENDING — actively query Safaricom Daraja STK Push Query API
+    const eff = await this.getEffectiveMpesaConfig();
+    if (eff.configured) {
+      try {
+        const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
+        const tokenRes = await fetch(
+          `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+          { headers: { Authorization: `Basic ${authBasic}` } },
+        );
+        if (tokenRes.ok) {
+          const tokenJson = (await tokenRes.json()) as { access_token?: string };
+          if (tokenJson.access_token) {
+            const timestamp = mpesaTimestamp();
+            const password = Buffer.from(`${eff.shortcode}${eff.passkey}${timestamp}`).toString('base64');
+            const qRes = await fetch(`${eff.baseUrl}/mpesa/stkpushquery/v1/query`, {
+              method: 'POST',
+              headers: {
+                Authorization: `Bearer ${tokenJson.access_token}`,
+                'Content-Type': 'application/json',
+              },
+              body: JSON.stringify({
+                BusinessShortCode: eff.shortcode,
+                Password: password,
+                Timestamp: timestamp,
+                CheckoutRequestID: payment.checkoutRequestId,
+              }),
+            });
+            if (qRes.ok) {
+              const qData = (await qRes.json()) as {
+                ResultCode?: string | number;
+                ResultDesc?: string;
+                ResponseCode?: string;
+              };
+              const rc = qData.ResultCode !== undefined ? String(qData.ResultCode) : '';
+              if (rc === '0') {
+                const [, freshUser] = await this.prisma.$transaction([
+                  this.prisma.payment.update({
+                    where: { id: payment.id },
+                    data: {
+                      status: PaymentStatus.COMPLETED,
+                      notes: qData.ResultDesc || 'Confirmed via Safaricom M-Pesa live status query',
+                      approvedAt: new Date(),
+                    },
+                  }),
+                  this.prisma.user.update({
+                    where: { id: user.id },
+                    data: {
+                      licenseStatus: LicenseStatus.PAID_LIFETIME,
+                      paidAt: new Date(),
+                      disabled: false,
+                    },
+                  }),
+                  this.prisma.auditLog.create({
+                    data: {
+                      actorType: ActorType.SYSTEM,
+                      actorId: user.id,
+                      action: 'MPESA_QUERY_CONFIRMED',
+                      outcome: 'PAID_LIFETIME',
+                      details: { paymentId: payment.id, checkoutRequestId: payment.checkoutRequestId },
+                    },
+                  }),
+                ]);
+                return {
+                  status: 'COMPLETED',
+                  activated: true,
+                  receipt: payment.transactionRef,
+                  message: 'M-Pesa payment confirmed! Your lifetime license is now active.',
+                  user: serializeUser(freshUser),
+                };
+              } else if (rc && rc !== '4999') {
+                // Non-zero final error (e.g. 1032 cancelled by user, 1 insufficient balance, 1037 timeout)
+                await this.prisma.payment.update({
+                  where: { id: payment.id },
+                  data: {
+                    status: PaymentStatus.FAILED,
+                    notes: qData.ResultDesc || `M-Pesa failed (code ${rc})`,
+                  },
+                });
+                await this.prisma.user.updateMany({
+                  where: { id: user.id, licenseStatus: LicenseStatus.PENDING_PAYMENT },
+                  data: { licenseStatus: LicenseStatus.UNPAID },
+                });
+                return {
+                  status: 'FAILED',
+                  activated: false,
+                  message: qData.ResultDesc || 'M-Pesa payment was cancelled or failed.',
+                };
+              }
+            }
+          }
+        }
+      } catch (err) {
+        this.logger.warn(`Live M-Pesa query skipped: ${(err as Error).message}`);
+      }
+    }
+
+    return {
+      status: 'PENDING',
+      activated: false,
+      message: 'Waiting for you to enter your M-Pesa PIN on your phone...',
     };
   }
 
@@ -265,6 +530,7 @@ export class BillingService {
           data: {
             licenseStatus: LicenseStatus.PAID_LIFETIME,
             paidAt: new Date(),
+            disabled: false,
           },
         }),
         this.prisma.auditLog.create({
@@ -284,6 +550,10 @@ export class BillingService {
           status: PaymentStatus.FAILED,
           notes: resultDesc || `M-Pesa failed (code ${resultCode})`,
         },
+      });
+      await this.prisma.user.updateMany({
+        where: { id: payment.userId, licenseStatus: LicenseStatus.PENDING_PAYMENT },
+        data: { licenseStatus: LicenseStatus.UNPAID },
       });
     }
 
@@ -348,5 +618,118 @@ export class BillingService {
       take: 25,
     });
     return { payments };
+  }
+
+  async redeemCoupon(user: User, rawCode: string, clientIp?: string) {
+    const code = rawCode.trim().toUpperCase();
+    if (!code || code.length < 3) {
+      throw new BadRequestException('Enter a valid coupon code.');
+    }
+
+    const coupon = await this.prisma.couponCode.findUnique({ where: { code } });
+    if (!coupon || !coupon.isActive) {
+      throw new BadRequestException('Invalid or inactive coupon code.');
+    }
+    if (coupon.expiresAt && coupon.expiresAt.getTime() <= Date.now()) {
+      throw new BadRequestException('This coupon code has expired.');
+    }
+    if (coupon.maxUses !== null && coupon.usedCount >= coupon.maxUses) {
+      throw new BadRequestException('This coupon code has reached its redemption limit.');
+    }
+
+    const alreadyRedeemed = await this.prisma.couponRedemption.findUnique({
+      where: { couponId_userId: { couponId: coupon.id, userId: user.id } },
+    });
+    if (alreadyRedeemed) {
+      throw new BadRequestException('You have already redeemed this coupon code.');
+    }
+
+    const now = new Date();
+    const isLifetime = coupon.benefitType === CouponBenefitType.LIFETIME;
+    const trialDays = coupon.durationDays ?? 30;
+    const trialExpiresAt = new Date(now.getTime() + trialDays * 86_400_000);
+
+    const updatedUser = await this.prisma.$transaction(async (tx) => {
+      // Atomic conditional increment to prevent race over maxUses
+      if (coupon.maxUses !== null) {
+        const res = await tx.couponCode.updateMany({
+          where: { id: coupon.id, usedCount: { lt: coupon.maxUses }, isActive: true },
+          data: { usedCount: { increment: 1 } },
+        });
+        if (res.count === 0) {
+          throw new BadRequestException('This coupon code has reached its redemption limit.');
+        }
+      } else {
+        await tx.couponCode.update({
+          where: { id: coupon.id },
+          data: { usedCount: { increment: 1 } },
+        });
+      }
+
+      await tx.couponRedemption.create({
+        data: { couponId: coupon.id, userId: user.id },
+      });
+
+      const nextUser = await tx.user.update({
+        where: { id: user.id },
+        data: isLifetime
+          ? {
+              licenseStatus: LicenseStatus.PAID_LIFETIME,
+              paidAt: user.paidAt ?? now,
+              disabled: false,
+            }
+          : {
+              licenseStatus:
+                user.licenseStatus === LicenseStatus.PAID_LIFETIME
+                  ? LicenseStatus.PAID_LIFETIME
+                  : LicenseStatus.TRIAL_ACTIVE,
+              trialStartsAt: now,
+              trialExpiresAt,
+              disabled: false,
+            },
+      });
+
+      await tx.payment.create({
+        data: {
+          userId: user.id,
+          amount: 0,
+          currency: user.countryCode === 'KE' ? 'KES' : 'USD',
+          method: PaymentMethod.COUPON_REDEEMED,
+          status: PaymentStatus.COMPLETED,
+          payerPhone: user.phoneNumber,
+          transactionRef: `COUPON-${coupon.code}`,
+          notes: isLifetime
+            ? `Redeemed free lifetime coupon ${coupon.code}`
+            : `Redeemed ${trialDays}-day free access coupon ${coupon.code}`,
+          approvedAt: now,
+        },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorType: ActorType.USER,
+          actorId: user.id,
+          action: 'COUPON_REDEEMED',
+          outcome: isLifetime ? 'PAID_LIFETIME' : 'TRIAL_ACTIVE',
+          clientIp,
+          details: {
+            couponId: coupon.id,
+            code: coupon.code,
+            benefitType: coupon.benefitType,
+            durationDays: coupon.durationDays,
+          },
+        },
+      });
+
+      return nextUser;
+    });
+
+    return {
+      message: isLifetime
+        ? `Coupon ${coupon.code} redeemed! Free lifetime access is now unlocked.`
+        : `Coupon ${coupon.code} redeemed! ${trialDays}-day free access is now active.`,
+      benefitType: coupon.benefitType,
+      user: serializeUser(updatedUser),
+    };
   }
 }

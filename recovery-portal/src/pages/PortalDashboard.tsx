@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Battery,
+  Camera,
   Clock,
   Copy,
   ExternalLink,
@@ -9,6 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Smartphone,
+  X,
 } from 'lucide-react';
 import { LocationRecordItem } from '../api/enterpriseApi';
 import { portalApi } from '../api/portalApi';
@@ -18,6 +20,7 @@ import {
   IncidentSummary,
   LocationPoint,
   PortalSession,
+  RecoveryPhoto,
 } from '../types/recovery';
 
 interface Props {
@@ -34,6 +37,8 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
   const [summary, setSummary] = useState<DeviceOverview | null>(null);
   const [locations, setLocations] = useState<LocationPoint[]>([]);
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
+  const [photos, setPhotos] = useState<RecoveryPhoto[]>([]);
+  const [selectedPhoto, setSelectedPhoto] = useState<RecoveryPhoto | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -42,14 +47,16 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
   const load = async () => {
     setLoading(true);
     try {
-      const [sum, locs, incs] = await Promise.all([
+      const [sum, locs, incs, phs] = await Promise.all([
         portalApi.getDeviceOverview(session.sessionToken),
         portalApi.getLocations(session.sessionToken, { limit: 200 }),
         portalApi.getIncidents(session.sessionToken),
+        portalApi.getPhotos(session.sessionToken, 24).catch(() => ({ photos: [] as RecoveryPhoto[] })),
       ]);
       setSummary(sum);
       setLocations(locs.records);
       setIncidents(incs.incidents);
+      setPhotos(phs.photos);
     } finally {
       setLoading(false);
     }
@@ -258,7 +265,88 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
             </div>
           </div>
         </section>
+
+        {/* Alert Mode Front-Camera Recovery Photos */}
+        <section className="glass-card p-4">
+          <div className="mb-3 flex items-center justify-between">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <Camera className="h-4 w-4 text-sky-400" />
+              Alert Mode Front-Camera Recovery Photos ({photos.length})
+            </h2>
+            <span className="text-[11px] text-muted">
+              Captured only while Alert Mode is active (on trigger, movement, or screen use)
+            </span>
+          </div>
+          {photos.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted">
+              No Alert Mode recovery photos uploaded yet.
+            </p>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
+              {photos.map((photo) => (
+                <button
+                  key={photo.id}
+                  type="button"
+                  onClick={() => setSelectedPhoto(photo)}
+                  className="group overflow-hidden rounded-xl border border-slate-500/20 bg-slate-900/40 text-left transition hover:border-sky-400/60"
+                >
+                  <img
+                    src={photo.imageDataUrl}
+                    alt={`Recovery capture ${photo.triggerReason}`}
+                    className="h-32 w-full object-cover transition group-hover:scale-105"
+                  />
+                  <div className="p-2 text-[10px]">
+                    <p className="truncate font-semibold text-sky-400">
+                      {photo.triggerReason.replace(/_/g, ' ')}
+                    </p>
+                    <p className="text-muted">
+                      {new Date(photo.recordedAt).toLocaleString()}
+                    </p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
+
+      {selectedPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedPhoto(null)}
+        >
+          <div
+            className="glass-card max-w-lg overflow-hidden p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between text-xs">
+              <div>
+                <p className="font-semibold text-sky-400">
+                  {selectedPhoto.triggerReason.replace(/_/g, ' ')}
+                </p>
+                <p className="text-muted">
+                  Captured: {new Date(selectedPhoto.recordedAt).toLocaleString()}
+                  {selectedPhoto.batteryPercent !== null
+                    ? ` • Battery ${selectedPhoto.batteryPercent}%`
+                    : ''}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedPhoto(null)}
+                className="rounded-lg border border-slate-500/25 p-1.5 hover:bg-white/10"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <img
+              src={selectedPhoto.imageDataUrl}
+              alt="Alert Mode front-camera recovery capture"
+              className="max-h-[70vh] w-full rounded-lg object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -249,6 +249,10 @@ class NativeBridgeService {
     await _channel.invokeMethod('openOverlayPermissionSettings');
   }
 
+  Future<void> openInternetConnectivityPanel() async {
+    await _channel.invokeMethod('openInternetConnectivityPanel');
+  }
+
   Future<AlarmConfiguration> getAlarmConfig() async {
     final m = await _channel.invokeMapMethod<Object?, Object?>('getAlarmConfig');
     if (m == null) return const AlarmConfiguration();

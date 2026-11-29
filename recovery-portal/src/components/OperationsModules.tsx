@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Battery,
+  Camera,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -18,6 +19,7 @@ import {
   Smartphone,
   Wifi,
 } from 'lucide-react';
+import { adminApi, RecoveryPhotoItem } from '../api/adminApi';
 import {
   DeviceRegistryItem,
   enterpriseApi,
@@ -490,6 +492,7 @@ export const DeviceDetailsView: React.FC<{
   onNotify: (msg: string) => void;
 }> = ({ token, deviceId, isSuperAdmin, onBack, onNotify }) => {
   const [data, setData] = useState<Record<string, unknown> | null>(null);
+  const [photos, setPhotos] = useState<RecoveryPhotoItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [caseRef, setCaseRef] = useState('');
   const [justification, setJustification] = useState('');
@@ -497,8 +500,12 @@ export const DeviceDetailsView: React.FC<{
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await enterpriseApi.getDeviceDetails(token, deviceId);
+      const [res, phRes] = await Promise.all([
+        enterpriseApi.getDeviceDetails(token, deviceId),
+        adminApi.listDevicePhotos(token, deviceId).catch(() => ({ photos: [] as RecoveryPhotoItem[] })),
+      ]);
       setData(res);
+      setPhotos(phRes.photos);
     } finally {
       setLoading(false);
     }
@@ -706,6 +713,41 @@ export const DeviceDetailsView: React.FC<{
             </div>
           )}
         </div>
+      </div>
+
+      {/* Captured Alert Mode Front-Camera Photos */}
+      <div className="glass-card p-4 text-xs">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="flex items-center gap-2 text-sm font-semibold">
+            <Camera className="h-4 w-4 text-sky-400" />
+            Alert Mode Front-Camera Recovery Photos ({photos.length})
+          </h2>
+          <span className="text-[11px] text-muted">Captured only during active Alert Mode</span>
+        </div>
+        {photos.length === 0 ? (
+          <p className="text-muted">No recovery photos uploaded for this device yet.</p>
+        ) : (
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
+            {photos.map((p) => (
+              <div
+                key={p.id}
+                className="overflow-hidden rounded-xl border border-slate-500/20 bg-slate-900/40"
+              >
+                <img
+                  src={p.imageDataUrl}
+                  alt={p.triggerReason}
+                  className="h-28 w-full object-cover"
+                />
+                <div className="p-2 text-[10px]">
+                  <p className="truncate font-semibold text-sky-400">
+                    {p.triggerReason.replace(/_/g, ' ')}
+                  </p>
+                  <p className="text-muted">{new Date(p.recordedAt).toLocaleString()}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

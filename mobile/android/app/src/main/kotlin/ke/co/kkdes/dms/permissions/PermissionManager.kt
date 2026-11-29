@@ -50,6 +50,7 @@ class PermissionManager(context: Context) {
             true
         }
         val microphone = isGranted(Manifest.permission.RECORD_AUDIO)
+        val camera = isGranted(Manifest.permission.CAMERA)
         val deviceAdmin = lockManager.isAdminActive()
         val overlayGranted = Settings.canDrawOverlays(appContext)
         val ignoringBatteryOpt = powerManager.isIgnoringBatteryOptimizations(appContext.packageName)
@@ -120,6 +121,14 @@ class PermissionManager(context: Context) {
                 "consequence" to "Manufacturer battery savers may interrupt alarm playback or GPS collection."
             ),
             mapOf(
+                "id" to "camera",
+                "name" to "Camera & Flashlight (Alert Mode Only)",
+                "granted" to camera,
+                "required" to false,
+                "purpose" to "Flashes the rear torch on/off and captures front-camera recovery photos ONLY while Alert Mode is active (on trigger, movement, or screen use).",
+                "consequence" to "Flashlight strobe and Alert Mode front-camera recovery photos will be skipped."
+            ),
+            mapOf(
                 "id" to "record_audio",
                 "name" to "Microphone (Voice Studio Only)",
                 "granted" to microphone,
@@ -128,6 +137,18 @@ class PermissionManager(context: Context) {
                 "consequence" to "Custom voice recording is unavailable; bundled English/Kiswahili announcements still work."
             )
         )
+    }
+
+    fun openInternetConnectivityPanelIntent(): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            Intent(Settings.ACTION_WIFI_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
     }
 
     fun openBatteryOptimizationSettingsIntent(): Intent {

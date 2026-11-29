@@ -2,6 +2,8 @@
 .env
 .mulika-admin-credentials.txt
 infrastructure/certs/
+key.properties
+mobile/android/key.properties
 
 # Node / Backend / Portal
 node_modules/

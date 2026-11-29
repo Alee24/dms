@@ -16,11 +16,14 @@ import {
   AuthenticatedUserRequest,
   UserAuthGuard,
 } from '../../common/guards/user-auth.guard';
+import { RateLimit } from '../../common/guards/rate-limit.guard';
 import {
+  DeleteAccountDto,
   LinkDeviceDto,
   LoginUserDto,
   RegisterUserDto,
   RequestTrialDto,
+  VerifyPasswordDto,
   VerifyTotpDto,
 } from './auth.dto';
 import { AuthService } from './auth.service';
@@ -142,5 +145,28 @@ export class AuthController {
     @Param('id') id: string,
   ) {
     return this.authService.revokeSession(req.authUser!, id);
+  }
+
+  @Post('verify-password')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Verify the signed-in user password before disarming Live Mode.' })
+  verifyPassword(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: VerifyPasswordDto,
+  ) {
+    return this.authService.verifyCurrentPassword(req.authUser!, dto.password);
+  }
+
+  @Post('delete-account')
+  @RateLimit(5, 60_000)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({
+    summary:
+      'Permanently delete a DMS Mulika Mwizi user account and associated device recovery data after verifying email and password.',
+  })
+  deleteAccount(@Body() dto: DeleteAccountDto, @Req() req: Request) {
+    return this.authService.selfDeleteAccount(dto.email, dto.password, req.ip);
   }
 }

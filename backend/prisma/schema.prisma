@@ -65,6 +65,12 @@ enum PaymentMethod {
   DIRECT_TRANSFER
   CARD_USD
   ADMIN_GRANTED
+  COUPON_REDEEMED
+}
+
+enum CouponBenefitType {
+  LIFETIME
+  TRIAL_DAYS
 }
 
 enum PaymentStatus {
@@ -96,6 +102,7 @@ model Device {
   portalSessions         RecoveryPortalSession[]
   incidents              RecoveryIncident[]
   locations              LocationRecord[]
+  photos                 RecoveryPhoto[]
   statusRecords          DeviceStatusRecord[]
   securityEvents         DeviceSecurityEvent[]
   syncLogs               SynchronizationLog[]
@@ -176,6 +183,7 @@ model RecoveryIncident {
 
   device              Device           @relation(fields: [deviceId], references: [id], onDelete: Cascade)
   locations           LocationRecord[]
+  photos              RecoveryPhoto[]
 
   @@unique([deviceId, clientIncidentId])
   @@index([deviceId, status])
@@ -315,6 +323,7 @@ model User {
   recoveryTokens     AccountRecoveryToken[]
   deviceLinks        DeviceAccountAssociation[]
   payments           Payment[]
+  couponRedemptions  CouponRedemption[]
   locationAuths      LocationAccessAuthorization[] @relation("StaffLocationAuths")
   grantedAuths       LocationAccessAuthorization[] @relation("GrantedLocationAuths")
 
@@ -446,10 +455,18 @@ model BillingSettings {
   feeKes                    Float    @default(100) @map("fee_kes")
   feeUsd                    Float    @default(1) @map("fee_usd")
   defaultTrialDays          Int      @default(30) @map("default_trial_days")
+  mpesaEnv                  String   @default("production") @map("mpesa_env") @db.VarChar(16)
+  mpesaShortcode            String   @default("") @map("mpesa_shortcode") @db.VarChar(32)
+  mpesaPartyB               String   @default("") @map("mpesa_party_b") @db.VarChar(32)
+  mpesaTransactionType      String   @default("CustomerPayBillOnline") @map("mpesa_transaction_type") @db.VarChar(40)
+  mpesaCallbackUrl          String   @default("https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback") @map("mpesa_callback_url") @db.VarChar(512)
+  mpesaConsumerKeyEnc       String?  @map("mpesa_consumer_key_enc") @db.Text
+  mpesaConsumerSecretEnc    String?  @map("mpesa_consumer_secret_enc") @db.Text
+  mpesaPasskeyEnc           String?  @map("mpesa_passkey_enc") @db.Text
   mpesaPaybill              String   @default("") @map("mpesa_paybill") @db.VarChar(64)
   mpesaAccountName          String   @default("MULIKA MWIZI") @map("mpesa_account_name") @db.VarChar(100)
-  mpesaInstructions         String   @default("Pay via M-Pesa STK Push or send the one-time fee to the Paybill/Till shown above, then enter your M-Pesa confirmation code.") @map("mpesa_instructions") @db.Text
-  bankTransferInstructions  String   @default("International / Direct Transfer ($1 USD or KES 100): Contact KK Dynamic Enterprise Solutions Ltd. or transfer using the bank/mobile details configured by the administrator, then submit your transfer reference for approval.") @map("bank_transfer_instructions") @db.Text
+  mpesaInstructions         String   @default("Enter your M-Pesa phone number to receive a payment prompt on your phone.") @map("mpesa_instructions") @db.Text
+  bankTransferInstructions  String   @default("International / Direct Transfer ($1 USD or KES 100): Contact KK Dynamic Enterprise Solutions Ltd.") @map("bank_transfer_instructions") @db.Text
   usdPaymentLink            String   @default("") @map("usd_payment_link") @db.VarChar(512)
   updatedAt                 DateTime @updatedAt @map("updated_at") @db.Timestamptz
 
@@ -501,4 +518,60 @@ model DeviceAccountAssociation {
   @@unique([deviceId, userId])
   @@index([userId])
   @@map("device_account_associations")
+}
+
+model CouponCode {
+  id           String            @id @default(uuid()) @db.Uuid
+  code         String            @unique @db.VarChar(64)
+  benefitType  CouponBenefitType @default(LIFETIME) @map("benefit_type")
+  durationDays Int?              @map("duration_days")
+  maxUses      Int?              @map("max_uses")
+  usedCount    Int               @default(0) @map("used_count")
+  isActive     Boolean           @default(true) @map("is_active")
+  expiresAt    DateTime?         @map("expires_at") @db.Timestamptz
+  note         String?           @db.Text
+  createdById  String?           @map("created_by_id") @db.Uuid
+  createdAt    DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime          @updatedAt @map("updated_at") @db.Timestamptz
+
+  redemptions  CouponRedemption[]
+
+  @@index([isActive, code])
+  @@map("coupon_codes")
+}
+
+model CouponRedemption {
+  id         String     @id @default(uuid()) @db.Uuid
+  couponId   String     @map("coupon_id") @db.Uuid
+  userId     String     @map("user_id") @db.Uuid
+  redeemedAt DateTime   @default(now()) @map("redeemed_at") @db.Timestamptz
+
+  coupon     CouponCode @relation(fields: [couponId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([couponId, userId])
+  @@index([userId])
+  @@map("coupon_redemptions")
+}
+
+model RecoveryPhoto {
+  id             String            @id @default(uuid()) @db.Uuid
+  deviceId       String            @map("device_id") @db.Uuid
+  incidentId     String?           @map("incident_id") @db.Uuid
+  clientPhotoId  String            @map("client_photo_id") @db.VarChar(64)
+  triggerReason  String            @default("ALERT_ACTIVATED") @map("trigger_reason") @db.VarChar(40)
+  mimeType       String            @default("image/jpeg") @map("mime_type") @db.VarChar(40)
+  imageBase64    String            @map("image_base64") @db.Text
+  byteSize       Int               @default(0) @map("byte_size")
+  batteryPercent Int?              @map("battery_percent")
+  recordedAt     DateTime          @map("recorded_at") @db.Timestamptz
+  uploadedAt     DateTime          @default(now()) @map("uploaded_at") @db.Timestamptz
+
+  device         Device            @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+  incident       RecoveryIncident? @relation(fields: [incidentId], references: [id], onDelete: SetNull)
+
+  @@unique([deviceId, clientPhotoId])
+  @@index([deviceId, recordedAt])
+  @@index([incidentId, recordedAt])
+  @@map("recovery_photos")
 }

@@ -44,3 +44,10 @@ export class SubmitManualPaymentDto {
   @MaxLength(500)
   notes?: string;
 }
+
+export class RedeemCouponDto {
+  @IsString()
+  @MinLength(3)
+  @MaxLength(64)
+  code!: string;
+}

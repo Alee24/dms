@@ -7,6 +7,7 @@ import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
 import '../../../shared/models/dms_models.dart';
 import '../../../shared/providers/dms_providers.dart';
+import '../../../shared/widgets/live_mode_dialogs.dart';
 import '../../authentication/data/future_auth_repository.dart';
 
 class ProtectionDashboardScreen extends ConsumerWidget {
@@ -191,14 +192,35 @@ class ProtectionDashboardScreen extends ConsumerWidget {
                         await _promptPaymentForLiveMode(context);
                         return;
                       }
-                      await ctrl.setDemoMode(val);
-                      if (context.mounted) {
-                        _toast(
+                      if (!val) {
+                        // Turning Live Mode ON (Demo -> Live): show recovery guide popup
+                        final proceed = await showArmingRecoveryGuideDialog(
                           context,
-                          val
-                              ? 'Switched to Safe Demo Mode — testing will not lock your phone.'
-                              : 'Switched to Live Protection Mode!',
+                          ref,
+                          confirmLabel: 'Enable Live Mode',
                         );
+                        if (!proceed) return;
+                        await ctrl.setDemoMode(false);
+                        if (context.mounted) {
+                          _toast(context, 'Live Protection Mode enabled!');
+                        }
+                      } else {
+                        // Turning Live Mode OFF (Live -> Demo): require password verification
+                        final verified = await verifyPasswordToUnlockLiveMode(
+                          context,
+                          ref,
+                          title: 'Password Required to Turn Off Live Mode',
+                          subtitle:
+                              'Enter your account password (or Local Recovery PIN) to switch out of Live Protection Mode into Safe Demo Mode.',
+                        );
+                        if (!verified) return;
+                        await ctrl.setDemoMode(true);
+                        if (context.mounted) {
+                          _toast(
+                            context,
+                            'Switched to Safe Demo Mode — testing will not lock your phone.',
+                          );
+                        }
                       }
                     },
                   ),

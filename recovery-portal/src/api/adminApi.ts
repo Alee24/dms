@@ -85,11 +85,40 @@ export interface BillingSettings {
   feeKes: number;
   feeUsd: number;
   defaultTrialDays: number;
+  mpesaEnv?: 'production' | 'sandbox';
+  mpesaShortcode?: string;
+  mpesaPartyB?: string;
+  mpesaTransactionType?: 'CustomerPayBillOnline' | 'CustomerBuyGoodsOnline' | string;
+  mpesaCallbackUrl?: string;
   mpesaPaybill: string;
   mpesaAccountName: string;
   mpesaInstructions: string;
   bankTransferInstructions: string;
   usdPaymentLink: string;
+  hasConsumerKey?: boolean;
+  hasConsumerSecret?: boolean;
+  hasPasskey?: boolean;
+  mpesaStkConfigured?: boolean;
+  updatedAt?: string;
+}
+
+export interface UpdateBillingSettingsPayload {
+  feeKes?: number;
+  feeUsd?: number;
+  defaultTrialDays?: number;
+  mpesaPaybill?: string;
+  mpesaAccountName?: string;
+  mpesaInstructions?: string;
+  bankTransferInstructions?: string;
+  usdPaymentLink?: string;
+  mpesaEnv?: 'production' | 'sandbox';
+  mpesaShortcode?: string;
+  mpesaPartyB?: string;
+  mpesaTransactionType?: string;
+  mpesaCallbackUrl?: string;
+  mpesaConsumerKey?: string;
+  mpesaConsumerSecret?: string;
+  mpesaPasskey?: string;
 }
 
 export interface AdminOverview {
@@ -106,6 +135,42 @@ export interface AdminOverview {
     revenueUsd: number;
   };
   billingSettings: BillingSettings;
+}
+
+export interface AdminCoupon {
+  id: string;
+  code: string;
+  benefitType: 'LIFETIME' | 'TRIAL_DAYS';
+  durationDays: number | null;
+  maxUses: number | null;
+  usedCount: number;
+  isActive: boolean;
+  expiresAt: string | null;
+  note: string | null;
+  createdAt: string;
+  redemptions?: Array<{
+    id: string;
+    redeemedAt: string;
+    user: {
+      id: string;
+      fullName: string;
+      email: string;
+      phoneNumber: string | null;
+    };
+  }>;
+}
+
+export interface RecoveryPhotoItem {
+  id: string;
+  clientPhotoId: string;
+  incidentId: string | null;
+  triggerReason: string;
+  mimeType: string;
+  imageDataUrl: string;
+  byteSize: number;
+  batteryPercent: number | null;
+  recordedAt: string;
+  uploadedAt: string;
 }
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
@@ -226,10 +291,73 @@ export const adminApi = {
   listAlerts: (token: string) =>
     request<{ alerts: AdminAlert[] }>('/api/v1/admin/alerts', {}, token),
 
-  updateBillingSettings: (token: string, payload: Partial<BillingSettings>) =>
+  getBillingSettings: (token: string) =>
+    request<BillingSettings>('/api/v1/admin/settings/billing', {}, token),
+
+  updateBillingSettings: (token: string, payload: UpdateBillingSettingsPayload) =>
     request<BillingSettings>(
       '/api/v1/admin/settings/billing',
       { method: 'PATCH', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  testMpesaConnection: (token: string) =>
+    request<{
+      ok: boolean;
+      environment: string;
+      shortcode?: string;
+      passkeyConfigured?: boolean;
+      message: string;
+    }>('/api/v1/admin/settings/mpesa/test', { method: 'POST' }, token),
+
+  grantLifetimeBulk: (
+    token: string,
+    payload: { userIds?: string[]; identifiers?: string[]; note?: string },
+  ) =>
+    request<{ message: string; grantedCount: number; notFound: string[] }>(
+      '/api/v1/admin/users/grant-lifetime-bulk',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  listCoupons: (token: string) =>
+    request<{ coupons: AdminCoupon[] }>('/api/v1/admin/coupons', {}, token),
+
+  createCoupon: (
+    token: string,
+    payload: {
+      code?: string;
+      benefitType?: 'LIFETIME' | 'TRIAL_DAYS';
+      durationDays?: number;
+      maxUses?: number;
+      expiresAt?: string;
+      note?: string;
+    },
+  ) =>
+    request<{ message: string; coupon: AdminCoupon }>(
+      '/api/v1/admin/coupons',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  toggleCoupon: (token: string, couponId: string) =>
+    request<{ message: string; coupon: AdminCoupon }>(
+      `/api/v1/admin/coupons/${couponId}/toggle`,
+      { method: 'PATCH' },
+      token,
+    ),
+
+  deleteCoupon: (token: string, couponId: string) =>
+    request<{ message: string }>(
+      `/api/v1/admin/coupons/${couponId}`,
+      { method: 'DELETE' },
+      token,
+    ),
+
+  listDevicePhotos: (token: string, deviceId: string) =>
+    request<{ deviceId: string; appDeviceId: string; photos: RecoveryPhotoItem[] }>(
+      `/api/v1/admin/devices/${encodeURIComponent(deviceId)}/photos`,
+      {},
       token,
     ),
 };

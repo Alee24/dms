@@ -201,3 +201,48 @@ export class SyncIncidentDto {
   @Length(0, 500)
   notes?: string;
 }
+
+export class RecoveryPhotoItemDto {
+  @IsString()
+  @Length(6, 64)
+  clientPhotoId!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(4, 64)
+  clientIncidentId?: string;
+
+  @IsOptional()
+  @IsIn(['ALERT_ACTIVATED', 'MOVEMENT_DETECTED', 'SCREEN_INTERACTION'])
+  triggerReason?: 'ALERT_ACTIVATED' | 'MOVEMENT_DETECTED' | 'SCREEN_INTERACTION';
+
+  @IsOptional()
+  @IsIn(['image/jpeg', 'image/png', 'image/webp'])
+  mimeType?: 'image/jpeg' | 'image/png' | 'image/webp';
+
+  @IsString()
+  @Length(100, 900_000)
+  imageBase64!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  batteryPercent?: number;
+
+  @IsDateString()
+  recordedAt!: string;
+}
+
+export class SyncPhotosBatchDto {
+  @IsString()
+  @Length(6, 64)
+  batchId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(10)
+  @ValidateNested({ each: true })
+  @Type(() => RecoveryPhotoItemDto)
+  photos!: RecoveryPhotoItemDto[];
+}

@@ -5,6 +5,7 @@ import { PrismaService } from '../../prisma/prisma.service';
 import {
   SyncIncidentDto,
   SyncLocationsBatchDto,
+  SyncPhotosBatchDto,
   SyncSecurityEventsBatchDto,
   SyncStatusDto,
 } from './sync.dto';
@@ -320,6 +321,115 @@ export class SyncService {
       idempotentReplay: false,
       acceptedEventIds,
       duplicateEventIds,
+      acknowledgedAt: now.toISOString(),
+    };
+  }
+
+  async ingestPhotosBatch(deviceDbId: string, dto: SyncPhotosBatchDto) {
+    const t0 = Date.now();
+    const existingBatch = await this.prisma.synchronizationLog.findUnique({
+      where: {
+        deviceId_batchId: { deviceId: deviceDbId, batchId: dto.batchId },
+      },
+    });
+    if (existingBatch) {
+      return {
+        batchId: dto.batchId,
+        idempotentReplay: true,
+        acceptedPhotoIds: [],
+        duplicatePhotoIds: dto.photos.map((p) => p.clientPhotoId),
+        acknowledgedAt: existingBatch.createdAt.toISOString(),
+      };
+    }
+
+    const incidentIds = Array.from(
+      new Set(
+        dto.photos
+          .map((p) => p.clientIncidentId)
+          .filter((v): v is string => Boolean(v)),
+      ),
+    );
+    const incidentMap = new Map<string, string>();
+    if (incidentIds.length > 0) {
+      const incidents = await this.prisma.recoveryIncident.findMany({
+        where: {
+          deviceId: deviceDbId,
+          clientIncidentId: { in: incidentIds },
+        },
+        select: { id: true, clientIncidentId: true },
+      });
+      for (const inc of incidents) {
+        incidentMap.set(inc.clientIncidentId, inc.id);
+      }
+    }
+
+    const existing = await this.prisma.recoveryPhoto.findMany({
+      where: {
+        deviceId: deviceDbId,
+        clientPhotoId: { in: dto.photos.map((p) => p.clientPhotoId) },
+      },
+      select: { clientPhotoId: true },
+    });
+    const existingSet = new Set(existing.map((e) => e.clientPhotoId));
+    const acceptedPhotoIds: string[] = [];
+    const duplicatePhotoIds: string[] = [];
+    const toInsert: Prisma.RecoveryPhotoCreateManyInput[] = [];
+
+    for (const item of dto.photos) {
+      if (existingSet.has(item.clientPhotoId)) {
+        duplicatePhotoIds.push(item.clientPhotoId);
+        continue;
+      }
+      existingSet.add(item.clientPhotoId);
+      acceptedPhotoIds.push(item.clientPhotoId);
+      const cleanedBase64 = item.imageBase64.replace(/^data:image\/[a-z]+;base64,/i, '').trim();
+      const approxBytes = Math.floor((cleanedBase64.length * 3) / 4);
+      toInsert.push({
+        deviceId: deviceDbId,
+        incidentId: item.clientIncidentId
+          ? incidentMap.get(item.clientIncidentId) ?? null
+          : null,
+        clientPhotoId: item.clientPhotoId,
+        triggerReason: item.triggerReason ?? 'ALERT_ACTIVATED',
+        mimeType: item.mimeType ?? 'image/jpeg',
+        imageBase64: cleanedBase64,
+        byteSize: approxBytes,
+        batteryPercent: item.batteryPercent ?? null,
+        recordedAt: new Date(item.recordedAt),
+      });
+    }
+
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (toInsert.length > 0) {
+        await tx.recoveryPhoto.createMany({
+          data: toInsert,
+          skipDuplicates: true,
+        });
+      }
+      await tx.synchronizationLog.create({
+        data: {
+          deviceId: deviceDbId,
+          batchId: dto.batchId,
+          recordType: 'PHOTOS',
+          acceptedCount: acceptedPhotoIds.length,
+          duplicateCount: duplicatePhotoIds.length,
+          rejectedCount: 0,
+          latencyMs: Math.max(1, Date.now() - t0),
+          status: 'ACCEPTED',
+        },
+      });
+      await tx.device.update({
+        where: { id: deviceDbId },
+        data: { lastSyncAt: now },
+      });
+    });
+
+    return {
+      batchId: dto.batchId,
+      idempotentReplay: false,
+      acceptedPhotoIds,
+      duplicatePhotoIds,
       acknowledgedAt: now.toISOString(),
     };
   }

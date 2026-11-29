@@ -68,17 +68,28 @@ class _LaunchSplashScreenState extends ConsumerState<LaunchSplashScreen>
     _introCtrl.forward();
     _progressCtrl.forward();
 
-    _navTimer = Timer(const Duration(milliseconds: 2200), _finishSplash);
+    // Pre-hydrate persisted user session immediately while splash animates
+    Future.microtask(() async {
+      await ref.read(mulikaAccountStateProvider.notifier).hydrateLocal();
+    });
+
+    _navTimer = Timer(const Duration(milliseconds: 2000), _finishSplash);
   }
 
   Future<void> _finishSplash() async {
     if (!mounted) return;
-    final repo = ref.read(mulikaAccountRepositoryProvider);
-    final token = await repo.getToken();
-    final onboardingSeen =
-        await ref.read(dmsDatabaseProvider).getSetting('onboarding_seen');
+    bool signedIn = false;
+    String? onboardingSeen;
+    try {
+      final repo = ref.read(mulikaAccountRepositoryProvider);
+      await ref.read(mulikaAccountStateProvider.notifier).hydrateLocal();
+      signedIn = await repo.hasPersistedSession();
+      onboardingSeen =
+          await ref.read(dmsDatabaseProvider).getSetting('onboarding_seen');
+    } catch (_) {}
     if (!mounted) return;
-    if (token != null && token.isNotEmpty) {
+    if (signedIn) {
+      // Refresh subscription & profile in background without blocking home navigation
       ref.read(mulikaAccountStateProvider.notifier).refresh();
       context.go('/home');
     } else if (onboardingSeen != 'true') {

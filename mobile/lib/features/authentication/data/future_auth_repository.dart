@@ -5,12 +5,13 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import '../../../config/app_features.dart';
 import '../../../core/constants/app_branding.dart';
 import '../../../core/errors/app_error.dart';
+import '../../../database/dms_database.dart';
 import '../../../services/native_bridge_service.dart';
 import '../../../shared/providers/dms_providers.dart';
 import '../domain/auth_models.dart';
 
 class MulikaAccountRepository {
-  MulikaAccountRepository(this._nativeBridge)
+  MulikaAccountRepository(this._nativeBridge, this._db)
       : _dio = Dio(
           BaseOptions(
             baseUrl: AppFeatures.defaultBackendUrl,
@@ -19,19 +20,74 @@ class MulikaAccountRepository {
             headers: const {'Content-Type': 'application/json'},
           ),
         ),
-        _storage = const FlutterSecureStorage();
+        _storage = const FlutterSecureStorage(
+          aOptions: AndroidOptions(encryptedSharedPreferences: true),
+        );
 
   final NativeBridgeService _nativeBridge;
+  final DmsDatabase _db;
   final Dio _dio;
   final FlutterSecureStorage _storage;
 
   static const _kToken = 'mulika_user_access_token';
   static const _kCachedUser = 'mulika_cached_user_json';
+  static const _kCachedBilling = 'mulika_cached_billing_json';
+  static const _kCachedPayments = 'mulika_cached_payments_json';
+  static const _kCachedTotalAlerts = 'mulika_cached_total_alerts';
+  static const _kLastIdentifier = 'mulika_last_identifier';
+  static const _kOfflinePassword = 'mulika_keystore_password_mirror';
 
-  Future<String?> getToken() => _storage.read(key: _kToken);
+  Future<String?> _readSecure(String key) async {
+    try {
+      final v = await _storage.read(key: key);
+      if (v != null && v.isNotEmpty) return v;
+    } catch (_) {}
+    return null;
+  }
+
+  Future<void> _writeSecure(String key, String value) async {
+    try {
+      await _storage.write(key: key, value: value);
+    } catch (_) {}
+  }
+
+  Future<void> _deleteSecure(String key) async {
+    try {
+      await _storage.delete(key: key);
+    } catch (_) {}
+  }
+
+  Future<String?> getToken() async {
+    final sec = await _readSecure(_kToken);
+    if (sec != null && sec.isNotEmpty) return sec;
+    try {
+      final dbVal = await _db.getSetting(_kToken);
+      if (dbVal != null && dbVal.isNotEmpty) {
+        // Re-mirror into secure storage
+        await _writeSecure(_kToken, dbVal);
+        return dbVal;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<String?> getLastIdentifier() async {
+    final sec = await _readSecure(_kLastIdentifier);
+    if (sec != null && sec.isNotEmpty) return sec;
+    try {
+      return await _db.getSetting(_kLastIdentifier);
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<MulikaUser?> getCachedUser() async {
-    final raw = await _storage.read(key: _kCachedUser);
+    String? raw = await _readSecure(_kCachedUser);
+    if (raw == null || raw.isEmpty) {
+      try {
+        raw = await _db.getSetting(_kCachedUser);
+      } catch (_) {}
+    }
     if (raw == null || raw.isEmpty) return null;
     try {
       return MulikaUser.fromJson(jsonDecode(raw) as Map<String, dynamic>);
@@ -40,18 +96,101 @@ class MulikaAccountRepository {
     }
   }
 
-  Future<void> _saveSession(String token, MulikaUser user) async {
-    await _storage.write(key: _kToken, value: token);
-    await _storage.write(key: _kCachedUser, value: jsonEncode(user.toJson()));
+  Future<BillingConfig> getCachedBillingConfig() async {
+    try {
+      final raw = await _db.getSetting(_kCachedBilling);
+      if (raw != null && raw.isNotEmpty) {
+        return BillingConfig.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      }
+    } catch (_) {}
+    return const BillingConfig();
+  }
+
+  Future<List<UserPaymentRecord>> getCachedPayments() async {
+    try {
+      final raw = await _db.getSetting(_kCachedPayments);
+      if (raw != null && raw.isNotEmpty) {
+        final list = jsonDecode(raw) as List;
+        return list
+            .whereType<Map>()
+            .map((m) => UserPaymentRecord.fromJson(Map<String, dynamic>.from(m)))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<int> getCachedTotalAlerts() async {
+    try {
+      final raw = await _db.getSetting(_kCachedTotalAlerts);
+      if (raw != null) return int.tryParse(raw) ?? 0;
+    } catch (_) {}
+    return 0;
+  }
+
+  Future<bool> hasPersistedSession() async {
+    final token = await getToken();
+    if (token != null && token.isNotEmpty) return true;
+    final user = await getCachedUser();
+    return user != null && user.id.isNotEmpty;
+  }
+
+  Future<void> _saveSession(
+    String token,
+    MulikaUser user, {
+    String? identifier,
+    String? password,
+  }) async {
+    final userJson = jsonEncode(user.toJson());
+    await _writeSecure(_kToken, token);
+    await _writeSecure(_kCachedUser, userJson);
+    await _db.setSetting(_kToken, token);
+    await _db.setSetting(_kCachedUser, userJson);
+    await _db.setSetting('onboarding_seen', 'true');
+    if (identifier != null && identifier.trim().isNotEmpty) {
+      await _writeSecure(_kLastIdentifier, identifier.trim());
+      await _db.setSetting(_kLastIdentifier, identifier.trim());
+    }
+    if (password != null && password.isNotEmpty) {
+      await _writeSecure(_kOfflinePassword, password);
+    }
   }
 
   Future<void> _saveCachedUser(MulikaUser user) async {
-    await _storage.write(key: _kCachedUser, value: jsonEncode(user.toJson()));
+    final userJson = jsonEncode(user.toJson());
+    await _writeSecure(_kCachedUser, userJson);
+    await _db.setSetting(_kCachedUser, userJson);
+  }
+
+  Future<void> _saveCachedBilling(BillingConfig cfg) async {
+    try {
+      await _db.setSetting(_kCachedBilling, jsonEncode(cfg.toJson()));
+    } catch (_) {}
+  }
+
+  Future<void> _saveCachedPaymentsAndAlerts(
+    List<UserPaymentRecord> payments,
+    int totalAlerts,
+  ) async {
+    try {
+      await _db.setSetting(
+        _kCachedPayments,
+        jsonEncode(payments.map((p) => p.toJson()).toList()),
+      );
+      await _db.setSetting(_kCachedTotalAlerts, totalAlerts.toString());
+    } catch (_) {}
   }
 
   Future<void> clearSession() async {
-    await _storage.delete(key: _kToken);
-    await _storage.delete(key: _kCachedUser);
+    await _deleteSecure(_kToken);
+    await _deleteSecure(_kCachedUser);
+    await _deleteSecure(_kOfflinePassword);
+    try {
+      await _db.setSetting(_kToken, '');
+      await _db.setSetting(_kCachedUser, '');
+      await _db.setSetting(_kCachedPayments, '[]');
+      await _db.setSetting(_kCachedTotalAlerts, '0');
+    } catch (_) {}
   }
 
   String _extractError(DioException e, String fallback) {
@@ -68,11 +207,13 @@ class MulikaAccountRepository {
     try {
       final res = await _dio.get<Map<String, dynamic>>('/api/v1/billing/config');
       if (res.data != null) {
-        return BillingConfig.fromJson(res.data!);
+        final cfg = BillingConfig.fromJson(res.data!);
+        await _saveCachedBilling(cfg);
+        return cfg;
       }
-      return const BillingConfig();
+      return getCachedBillingConfig();
     } catch (_) {
-      return const BillingConfig();
+      return getCachedBillingConfig();
     }
   }
 
@@ -110,7 +251,12 @@ class MulikaAccountRepository {
       final data = res.data!;
       final token = data['accessToken'] as String;
       final user = MulikaUser.fromJson(data['user'] as Map<String, dynamic>);
-      await _saveSession(token, user);
+      await _saveSession(
+        token,
+        user,
+        identifier: email.trim(),
+        password: password,
+      );
       await _syncDeviceEnrollmentIfReturned(data['deviceEnrollment']);
       return user;
     } on DioException catch (e) {
@@ -141,7 +287,12 @@ class MulikaAccountRepository {
       final data = res.data!;
       final token = data['accessToken'] as String;
       final user = MulikaUser.fromJson(data['user'] as Map<String, dynamic>);
-      await _saveSession(token, user);
+      await _saveSession(
+        token,
+        user,
+        identifier: identifier.trim(),
+        password: password,
+      );
       await _syncDeviceEnrollmentIfReturned(data['deviceEnrollment']);
       return user;
     } on DioException catch (e) {
@@ -153,7 +304,25 @@ class MulikaAccountRepository {
     }
   }
 
-  Future<(MulikaUser, List<UserPaymentRecord>, int)> refreshProfile() async {
+  /// Attempts silent token renewal using Keystore-encrypted credentials if a
+  /// server session expired or was rotated — so the user never has to re-login.
+  Future<bool> _trySilentReLogin() async {
+    final ident = await getLastIdentifier();
+    final pwd = await _readSecure(_kOfflinePassword);
+    if (ident == null || ident.isEmpty || pwd == null || pwd.isEmpty) {
+      return false;
+    }
+    try {
+      await login(identifier: ident, password: pwd);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<(MulikaUser, List<UserPaymentRecord>, int)> refreshProfile({
+    bool allowSilentReauth = true,
+  }) async {
     final token = await getToken();
     if (token == null || token.isEmpty) {
       throw const AppError(code: 'NO_SESSION', message: 'Not signed in.');
@@ -171,10 +340,16 @@ class MulikaAccountRepository {
           .map((m) => UserPaymentRecord.fromJson(Map<String, dynamic>.from(m)))
           .toList();
       final totalAlerts = (data['totalAlerts'] as num?)?.toInt() ?? 0;
+      await _saveCachedPaymentsAndAlerts(payments, totalAlerts);
       return (user, payments, totalAlerts);
     } on DioException catch (e) {
-      if (e.response?.statusCode == 401) {
-        await clearSession();
+      // If token expired on server, silently renew using Keystore credentials
+      // instead of logging the user out!
+      if (e.response?.statusCode == 401 && allowSilentReauth) {
+        final renewed = await _trySilentReLogin();
+        if (renewed) {
+          return refreshProfile(allowSilentReauth: false);
+        }
       }
       throw AppError(
         code: 'PROFILE_SYNC_FAILED',
@@ -226,7 +401,35 @@ class MulikaAccountRepository {
     } on DioException catch (e) {
       throw AppError(
         code: 'MPESA_STK_FAILED',
-        message: _extractError(e, 'M-Pesa STK Push request failed.'),
+        message: _extractError(e, 'M-Pesa payment prompt failed.'),
+        cause: e,
+      );
+    }
+  }
+
+  Future<Map<String, dynamic>> checkMpesaPaymentStatus(
+    String checkoutRequestId,
+  ) async {
+    final token = await getToken();
+    if (token == null) {
+      throw const AppError(code: 'NO_SESSION', message: 'Please sign in first.');
+    }
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/v1/billing/mpesa/status/${Uri.encodeComponent(checkoutRequestId.trim())}',
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      final data = res.data ?? const {};
+      if (data['user'] is Map) {
+        await _saveCachedUser(
+          MulikaUser.fromJson(Map<String, dynamic>.from(data['user'] as Map)),
+        );
+      }
+      return data;
+    } on DioException catch (e) {
+      throw AppError(
+        code: 'MPESA_STATUS_FAILED',
+        message: _extractError(e, 'Could not verify M-Pesa payment status.'),
         cause: e,
       );
     }
@@ -285,6 +488,72 @@ class MulikaAccountRepository {
     await clearSession();
   }
 
+  Future<String> redeemCoupon(String code) async {
+    final token = await getToken();
+    if (token == null) {
+      throw const AppError(code: 'NO_SESSION', message: 'Please sign in first.');
+    }
+    try {
+      final res = await _dio.post<Map<String, dynamic>>(
+        '/api/v1/billing/redeem-coupon',
+        data: {'code': code.trim().toUpperCase()},
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      final data = res.data ?? const {};
+      if (data['user'] is Map) {
+        await _saveCachedUser(
+          MulikaUser.fromJson(Map<String, dynamic>.from(data['user'] as Map)),
+        );
+      }
+      return (data['message'] ?? 'Coupon redeemed successfully!').toString();
+    } on DioException catch (e) {
+      throw AppError(
+        code: 'COUPON_REDEEM_FAILED',
+        message: _extractError(e, 'Invalid or expired coupon code.'),
+        cause: e,
+      );
+    }
+  }
+
+  /// Verifies the user's account password (online via backend, with encrypted
+  /// Android Keystore offline fallback) or Local Recovery PIN before disarming
+  /// Live Protection Mode.
+  Future<bool> verifyUnlockPassword(String input) async {
+    final candidate = input.trim();
+    if (candidate.isEmpty) return false;
+
+    final token = await getToken();
+    if (token != null && token.isNotEmpty) {
+      try {
+        final res = await _dio.post<Map<String, dynamic>>(
+          '/api/v1/auth/verify-password',
+          data: {'password': input},
+          options: Options(headers: {'Authorization': 'Bearer $token'}),
+        );
+        if (res.data?['verified'] == true) {
+          await _writeSecure(_kOfflinePassword, input);
+          return true;
+        }
+      } catch (_) {
+        final storedPwd = await _readSecure(_kOfflinePassword);
+        if (storedPwd != null && storedPwd.isNotEmpty && storedPwd == input) {
+          return true;
+        }
+      }
+    } else {
+      final storedPwd = await _readSecure(_kOfflinePassword);
+      if (storedPwd != null && storedPwd.isNotEmpty && storedPwd == input) {
+        return true;
+      }
+    }
+
+    try {
+      return await _nativeBridge.verifySetupCredentialOnly(candidate);
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> _syncDeviceEnrollmentIfReturned(dynamic enrollment) async {
     if (enrollment is Map &&
         enrollment['newlyEnrolled'] == true &&
@@ -302,7 +571,10 @@ class MulikaAccountRepository {
 }
 
 final mulikaAccountRepositoryProvider = Provider<MulikaAccountRepository>((ref) {
-  return MulikaAccountRepository(ref.watch(nativeBridgeProvider));
+  return MulikaAccountRepository(
+    ref.watch(nativeBridgeProvider),
+    ref.watch(dmsDatabaseProvider),
+  );
 });
 
 class MulikaAccountState {
@@ -348,15 +620,32 @@ class MulikaAccountController extends StateNotifier<MulikaAccountState> {
 
   final MulikaAccountRepository _repo;
 
-  Future<void> refresh() async {
+  /// Immediately restores persisted user, subscription, billing & payments from
+  /// local storage (instant & works 100% offline).
+  Future<bool> hydrateLocal() async {
     final cached = await _repo.getCachedUser();
-    final cfg = await _repo.fetchBillingConfig();
+    final cachedBilling = await _repo.getCachedBillingConfig();
+    final cachedPayments = await _repo.getCachedPayments();
+    final cachedAlerts = await _repo.getCachedTotalAlerts();
     state = state.copyWith(
       loading: false,
       user: cached,
       clearUser: cached == null,
-      billing: cfg,
+      billing: cachedBilling,
+      payments: cachedPayments,
+      totalAlerts: cachedAlerts,
     );
+    return cached != null;
+  }
+
+  Future<void> refresh() async {
+    // 1. Hydrate local persistent data immediately (never lose data when offline)
+    await hydrateLocal();
+
+    // 2. Sync fresh billing config and user profile in background
+    final cfg = await _repo.fetchBillingConfig();
+    state = state.copyWith(billing: cfg);
+
     final token = await _repo.getToken();
     if (token != null && token.isNotEmpty) {
       try {
@@ -367,7 +656,9 @@ class MulikaAccountController extends StateNotifier<MulikaAccountState> {
           payments: payments,
           totalAlerts: alerts,
         );
-      } catch (_) {}
+      } catch (_) {
+        // Keep persisted local user & subscription intact when offline/unreachable
+      }
     }
   }
 

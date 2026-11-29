@@ -1,4 +1,10 @@
-import { DeviceOverview, IncidentSummary, LocationPoint, PortalSession } from '../types/recovery';
+import {
+  DeviceOverview,
+  IncidentSummary,
+  LocationPoint,
+  PortalSession,
+  RecoveryPhoto,
+} from '../types/recovery';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
 
@@ -68,6 +74,10 @@ export const portalApi = {
 
   getIncidents(token: string): Promise<{ incidents: IncidentSummary[] }> {
     return request('/api/v1/portal/incidents', { method: 'GET' }, token);
+  },
+
+  getPhotos(token: string, limit = 24): Promise<{ photos: RecoveryPhoto[] }> {
+    return request(`/api/v1/portal/photos?limit=${limit}`, { method: 'GET' }, token);
   },
 
   async downloadIncidentReport(

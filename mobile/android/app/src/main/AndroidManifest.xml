@@ -4,6 +4,9 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.front" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
 
     <!-- Core offline SMS activation & deactivation -->
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
@@ -13,10 +16,14 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
+    <!-- Alert-Mode only front-camera capture & rear flashlight strobe -->
+    <uses-permission android:name="android.permission.CAMERA" />
+
     <!-- Foreground protection service, full-screen Lost Mode alert & notifications -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -27,9 +34,11 @@
     <!-- Explicit owner-initiated voice recording studio only -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
-    <!-- Optional recovery location synchronization & connectivity inspection -->
+    <!-- Optional recovery location & photo synchronization & connectivity inspection -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
 
     <!-- Local biometric owner recovery, vibration & battery optimization guidance -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
@@ -74,6 +83,7 @@
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
+            android:lockTaskMode="if_whitelisted"
             android:theme="@style/LostModeOverlayTheme" />
 
         <!-- Native Offline SMS Command Receiver: Direct Boot aware & protected by BROADCAST_SMS -->
@@ -107,10 +117,14 @@
             android:name=".boot.BootRecoveryReceiver"
             android:exported="true"
             android:directBootAware="true">
-            <intent-filter>
+            <intent-filter android:priority="999">
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="android.intent.action.REBOOT" />
                 <action android:name="android.intent.action.USER_UNLOCKED" />
+                <action android:name="android.intent.action.USER_PRESENT" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.ACTION_SHUTDOWN" />
                 <action android:name="android.intent.action.QUICKBOOT_POWEROFF" />
@@ -122,7 +136,7 @@
             android:name=".service.LostModeForegroundService"
             android:exported="false"
             android:directBootAware="true"
-            android:foregroundServiceType="location|mediaPlayback" />
+            android:foregroundServiceType="location|mediaPlayback|camera" />
 
         <!-- Official Notification Listener Service for commands in WhatsApp, Email, SMS & messaging notifications -->
         <service
@@ -135,6 +149,9 @@
             </intent-filter>
         </service>
 
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_mulika" />
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

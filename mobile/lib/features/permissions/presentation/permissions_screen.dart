@@ -113,6 +113,13 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen>
         }
         break;
 
+      case 'camera':
+        final status = await Permission.camera.request();
+        if (status.isPermanentlyDenied || status.isRestricted) {
+          await bridge.openAppSettings();
+        }
+        break;
+
       case 'record_audio':
         final status = await Permission.microphone.request();
         if (status.isPermanentlyDenied) {
@@ -180,6 +187,11 @@ class _PermissionsScreenState extends ConsumerState<PermissionsScreen>
         return [
           '1. Open DMS App Info → App battery usage (or Battery).',
           '2. Select "Unrestricted" (Samsung: add DMS to "Never sleeping apps"; Xiaomi/Tecno/Infinix: enable Autostart + No battery restrictions).',
+        ];
+      case 'camera':
+        return [
+          '1. Open DMS App Info → Permissions → Camera → Allow while using the app.',
+          '2. Used ONLY while Alert Mode is active to strobe the flashlight and capture front-camera recovery photos on trigger, movement, or screen use.',
         ];
       case 'record_audio':
         return [

@@ -8,6 +8,7 @@ import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
 import '../../../shared/models/dms_models.dart';
 import '../../../shared/providers/dms_providers.dart';
+import '../../../shared/widgets/live_mode_dialogs.dart';
 import '../../authentication/data/future_auth_repository.dart';
 
 class HomeDashboardScreen extends ConsumerWidget {
@@ -74,15 +75,42 @@ class HomeDashboardScreen extends ConsumerWidget {
       await _showSubscriptionRequiredDialog(context, featureName: 'arming protection');
       return;
     }
-    final next = !currentlyArmed;
-    await ref.read(dmsControllerProvider.notifier).setProtectionArmed(next);
-    if (context.mounted) {
-      _toast(
+
+    if (!currentlyArmed) {
+      // Show Recovery Guidance popup every time user arms DMS Mulika Mwizi
+      final proceed = await showArmingRecoveryGuideDialog(
         context,
-        next
-            ? 'DMS Mulika Mwizi ARMED — Listening for your secret alert word.'
-            : 'DMS Mulika Mwizi temporarily deactivated (Disarmed).',
+        ref,
+        confirmLabel: 'I Understand — Arm Now',
       );
+      if (!proceed) return;
+      final ctrl = ref.read(dmsControllerProvider.notifier);
+      // Ensure Live Mode is active when arming for real protection
+      await ctrl.setDemoMode(false);
+      await ctrl.setProtectionArmed(true);
+      if (context.mounted) {
+        _toast(
+          context,
+          'DMS Mulika Mwizi ARMED (Live Mode) — Listening for your secret alert word.',
+        );
+      }
+    } else {
+      // Require account password / Recovery PIN before turning off armed Live Mode
+      final verified = await verifyPasswordToUnlockLiveMode(
+        context,
+        ref,
+        title: 'Enter Password to Disarm',
+        subtitle:
+            'Enter your account password (or Local Recovery PIN) to disarm DMS Mulika Mwizi and turn off Live Mode.',
+      );
+      if (!verified) return;
+      await ref.read(dmsControllerProvider.notifier).setProtectionArmed(false);
+      if (context.mounted) {
+        _toast(
+          context,
+          'DMS Mulika Mwizi verified & temporarily deactivated (Disarmed).',
+        );
+      }
     }
   }
 
@@ -175,49 +203,18 @@ class HomeDashboardScreen extends ConsumerWidget {
               DmsSpacing.lg,
             ),
             children: [
-              // Subscription + Active Safe Demo Banner if unpaid
+              // 0. ALWAYS-VISIBLE USER SUBSCRIPTION & ACCOUNT STATUS CARD
+              _HomeSubscriptionCard(
+                acc: acc,
+                onTap: () {
+                  HapticFeedback.mediumImpact();
+                  context.push('/auth/account');
+                },
+              ),
+              const SizedBox(height: DmsSpacing.sm),
+
+              // Safe Demo quick test buttons when not yet subscribed
               if (!isSubscribed) ...[
-                InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () {
-                    HapticFeedback.mediumImpact();
-                    context.push('/auth/account');
-                  },
-                  child: DmsGlassPanel(
-                    borderColor: DmsColors.warningAmber.withValues(alpha: 0.7),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                    child: Row(
-                      children: [
-                        const Icon(Icons.lock_outline_rounded, color: DmsColors.warningAmber),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              const Text(
-                                'Demo Mode Active — Pay to Unlock Live Triggers',
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  color: Color(0xFFFDE68A),
-                                  fontSize: 13,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                acc.user == null
-                                    ? 'Sign in and complete payment to unlock SMS, WhatsApp & Email triggers.'
-                                    : 'Safe Demo Mode is ready for testing. Tap to pay KES ${acc.billing.feeKes.toStringAsFixed(0)} via M-Pesa or request a free trial.',
-                                style: const TextStyle(fontSize: 12, color: DmsColors.slateGrey),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const Icon(Icons.chevron_right_rounded, color: DmsColors.warningAmber),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: DmsSpacing.sm),
                 Row(
                   children: [
                     Expanded(
@@ -246,7 +243,8 @@ class HomeDashboardScreen extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: DmsSpacing.md),
-              ],
+              ] else
+                const SizedBox(height: DmsSpacing.xs),
 
               // 1. BIG FLIP / ARM BUTTON (RED = ARMED, GREEN = DISARMED)
               _BigArmFlipButton(
@@ -310,6 +308,8 @@ class HomeDashboardScreen extends ConsumerWidget {
                       children: [
                         _SensorChip(icon: Icons.location_on_outlined, label: 'GPS Location'),
                         _SensorChip(icon: Icons.volume_up_outlined, label: 'Max Alarm & Vibration'),
+                        _SensorChip(icon: Icons.flashlight_on_rounded, label: 'Flashlight Strobe'),
+                        _SensorChip(icon: Icons.camera_front_rounded, label: 'Front Camera (On Move/Use)'),
                         _SensorChip(icon: Icons.phonelink_lock_rounded, label: 'Screen & Button Lock'),
                         _SensorChip(icon: Icons.cloud_upload_outlined, label: 'Recovery Data Sync'),
                       ],
@@ -747,6 +747,124 @@ class _QuickActionBtn extends StatelessWidget {
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: const TextStyle(fontSize: 13),
+        ),
+      ),
+    );
+  }
+}
+
+/// Always-visible Homepage Subscription & User Status Card.
+class _HomeSubscriptionCard extends StatelessWidget {
+  const _HomeSubscriptionCard({
+    required this.acc,
+    required this.onTap,
+  });
+
+  final MulikaAccountState acc;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = acc.user;
+    final status = user?.licenseStatus ?? 'UNPAID';
+
+    late final Color accent;
+    late final IconData icon;
+    late final String badgeText;
+    late final String subtitle;
+
+    if (user == null) {
+      accent = DmsColors.warningAmber;
+      icon = Icons.person_outline_rounded;
+      badgeText = 'NOT SIGNED IN';
+      subtitle = 'Tap to sign in and activate your Mulika Mwizi subscription.';
+    } else if (status == 'PAID_LIFETIME') {
+      accent = DmsColors.neonEmerald;
+      icon = Icons.verified_user_rounded;
+      badgeText = 'LIFETIME ACTIVE';
+      subtitle = 'Full lifetime protection unlocked • Live SMS, flash & camera triggers ready.';
+    } else if (status == 'TRIAL_ACTIVE' && user.hasActiveLicense) {
+      accent = DmsColors.neonCyan;
+      icon = Icons.workspace_premium_rounded;
+      badgeText = 'FREE TRIAL (${user.trialDaysRemaining}d LEFT)';
+      subtitle = 'Live protection unlocked during trial • Tap to upgrade or redeem coupon.';
+    } else if (status == 'PENDING_PAYMENT' || status == 'TRIAL_REQUESTED') {
+      accent = DmsColors.warningAmber;
+      icon = Icons.hourglass_top_rounded;
+      badgeText = status == 'PENDING_PAYMENT' ? 'PAYMENT PENDING' : 'TRIAL REQUESTED';
+      subtitle = 'Awaiting confirmation • Tap to refresh status or redeem a coupon code.';
+    } else {
+      accent = DmsColors.warningAmber;
+      icon = Icons.lock_outline_rounded;
+      badgeText = 'DEMO MODE (UNPAID)';
+      subtitle =
+          'Tap to pay KES ${acc.billing.feeKes.toStringAsFixed(0)} via M-Pesa or redeem a free coupon code.';
+    }
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: onTap,
+      child: DmsGlassPanel(
+        borderColor: accent.withValues(alpha: 0.65),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(9),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: accent.withValues(alpha: 0.16),
+              ),
+              child: Icon(icon, color: accent, size: 22),
+            ),
+            const SizedBox(width: 11),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          user != null && user.fullName.trim().isNotEmpty
+                              ? user.fullName
+                              : 'Mulika Mwizi Subscription',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w700,
+                            fontSize: 13.5,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      DmsStatusChip(label: badgeText, color: accent),
+                    ],
+                  ),
+                  if (user != null) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      user.phoneNumber.isNotEmpty ? user.phoneNumber : user.email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: DmsColors.neonCyan,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(fontSize: 11.5, color: DmsColors.slateGrey, height: 1.3),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(Icons.chevron_right_rounded, color: accent),
+          ],
         ),
       ),
     );

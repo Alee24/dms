@@ -440,7 +440,7 @@ export class AuthService {
   ) {
     const rawToken = generateSecureToken(36);
     const tokenHash = sha256Hex(rawToken);
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000); // 30 days
+    const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000); // 365 days persistent mobile login
 
     await this.prisma.userSession.create({
       data: {
@@ -543,5 +543,69 @@ export class AuthService {
       data: { revokedAt: new Date() },
     });
     return { status: 'REVOKED', sessionId };
+  }
+
+  async verifyCurrentPassword(user: User, password: string) {
+    const valid = verifySecret(password, user.salt, user.passwordHash);
+    return { verified: valid };
+  }
+
+  async selfDeleteAccount(rawEmail: string, password: string, clientIp?: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      include: {
+        deviceLinks: {
+          where: { unlinkedAt: null },
+          select: { deviceId: true },
+        },
+      },
+    });
+
+    if (!user || !verifySecret(password, user.salt, user.passwordHash)) {
+      throw new UnauthorizedException('Invalid email address or password.');
+    }
+
+    if (user.role === UserRole.ADMIN) {
+      throw new ForbiddenException(
+        'Administrator accounts cannot be deleted through the public self-service form.',
+      );
+    }
+
+    const linkedDeviceIds = user.deviceLinks.map((d) => d.deviceId);
+
+    await this.prisma.$transaction(async (tx) => {
+      // Remove all linked devices owned by this user (cascades GPS locations, photos, incidents, portal sessions)
+      if (linkedDeviceIds.length > 0) {
+        await tx.device.deleteMany({
+          where: { id: { in: linkedDeviceIds } },
+        });
+      }
+
+      // Remove user account (cascades sessions, tokens, device associations, coupon redemptions, payments)
+      await tx.user.delete({
+        where: { id: user.id },
+      });
+
+      await tx.auditLog.create({
+        data: {
+          actorType: ActorType.USER,
+          actorId: user.id,
+          action: 'USER_SELF_DELETE_ACCOUNT',
+          outcome: 'DELETED',
+          clientIp,
+          details: {
+            deletedDevicesCount: linkedDeviceIds.length,
+          },
+        },
+      });
+    });
+
+    return {
+      deleted: true,
+      deletedDevicesCount: linkedDeviceIds.length,
+      message:
+        'Your DMS Mulika Mwizi account and all associated device recovery records have been permanently deleted.',
+    };
   }
 }

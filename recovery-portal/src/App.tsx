@@ -1,18 +1,37 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { StaffUser } from './api/enterpriseApi';
 import { ThemeProvider } from './components/ThemeProvider';
 import { AccessGate } from './pages/AccessGate';
 import { AdminDashboard } from './pages/AdminDashboard';
 import { AdminLogin } from './pages/AdminLogin';
+import { LandingPage } from './pages/LandingPage';
+import { LegalDocType, LegalPage } from './pages/LegalPage';
 import { PortalDashboard } from './pages/PortalDashboard';
 import { PortalSession } from './types/recovery';
 
-type PortalMode = 'admin' | 'recovery';
+type AppRoute = 'home' | 'recovery' | 'admin' | LegalDocType;
+
+function resolveRoute(pathname: string): AppRoute {
+  const clean = pathname.replace(/\/+$/, '') || '/';
+  if (clean === '/recovery' || clean.startsWith('/recovery/')) return 'recovery';
+  if (clean === '/admin' || clean.startsWith('/admin/') || clean === '/login') return 'admin';
+  if (clean === '/privacy' || clean === '/privacy-policy') return 'privacy';
+  if (clean === '/terms' || clean === '/terms-of-service') return 'terms';
+  if (clean === '/delete-account' || clean === '/account-deletion') return 'delete-account';
+  return 'home';
+}
+
+const ROUTE_TITLES: Record<AppRoute, string> = {
+  home: 'DMS Mulika Mwizi — Emergency Device Recovery Alert System',
+  recovery: 'Owner Recovery Portal — DMS Mulika Mwizi',
+  admin: 'Administrator Console — DMS Mulika Mwizi',
+  privacy: 'Privacy Policy — DMS Mulika Mwizi',
+  terms: 'Terms of Service — DMS Mulika Mwizi',
+  'delete-account': 'Account & Data Deletion — DMS Mulika Mwizi',
+};
 
 const PortalRouter: React.FC = () => {
-  const [mode, setMode] = useState<PortalMode>(() =>
-    window.location.pathname.startsWith('/recovery') ? 'recovery' : 'admin',
-  );
+  const [route, setRoute] = useState<AppRoute>(() => resolveRoute(window.location.pathname));
   const [recoverySession, setRecoverySession] = useState<PortalSession | null>(null);
   const [adminToken, setAdminToken] = useState<string | null>(() =>
     sessionStorage.getItem('mulika_admin_token'),
@@ -26,15 +45,41 @@ const PortalRouter: React.FC = () => {
     }
   });
 
-  if (mode === 'recovery') {
+  const navigate = useCallback((path: string) => {
+    if (window.location.pathname !== path) {
+      window.history.pushState(null, '', path);
+    }
+    setRoute(resolveRoute(path));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, []);
+
+  useEffect(() => {
+    const handlePopState = () => {
+      setRoute(resolveRoute(window.location.pathname));
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, []);
+
+  useEffect(() => {
+    document.title = ROUTE_TITLES[route];
+  }, [route]);
+
+  if (route === 'home') {
+    return <LandingPage onNavigate={navigate} />;
+  }
+
+  if (route === 'privacy' || route === 'terms' || route === 'delete-account') {
+    return <LegalPage doc={route} onNavigate={navigate} />;
+  }
+
+  if (route === 'recovery') {
     if (!recoverySession) {
       return (
         <AccessGate
           onAuthenticated={setRecoverySession}
-          onSwitchToAdmin={() => {
-            window.history.replaceState(null, '', '/');
-            setMode('admin');
-          }}
+          onSwitchToAdmin={() => navigate('/admin')}
+          onNavigate={navigate}
         />
       );
     }
@@ -69,10 +114,8 @@ const PortalRouter: React.FC = () => {
         setAdminToken(token);
         setAdminUser(user);
       }}
-      onSwitchToRecovery={() => {
-        window.history.replaceState(null, '', '/recovery');
-        setMode('recovery');
-      }}
+      onSwitchToRecovery={() => navigate('/recovery')}
+      onNavigate={navigate}
     />
   );
 };

@@ -6,6 +6,7 @@ import { PortalSession } from '../types/recovery';
 interface Props {
   onAuthenticated: (session: PortalSession) => void;
   onSwitchToAdmin?: () => void;
+  onNavigate?: (path: string) => void;
 }
 
 /**
@@ -16,6 +17,7 @@ interface Props {
 export const AccessGate: React.FC<Props> = ({
   onAuthenticated,
   onSwitchToAdmin,
+  onNavigate,
 }) => {
   const [appDeviceId, setAppDeviceId] = useState('');
   const [recoveryCredential, setRecoveryCredential] = useState('');
@@ -121,6 +123,22 @@ export const AccessGate: React.FC<Props> = ({
         <p className="mt-5 text-center text-[11px] text-muted">
           KK Dynamic Enterprise Solutions Ltd. &bull; Strict Single-Device Isolation
         </p>
+
+        {onNavigate && (
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-3 border-t border-slate-500/15 pt-3 text-[11px] text-muted">
+            <button type="button" onClick={() => onNavigate('/')} className="hover:text-sky-400">
+              Home
+            </button>
+            <span>&bull;</span>
+            <button type="button" onClick={() => onNavigate('/privacy')} className="hover:text-sky-400">
+              Privacy Policy
+            </button>
+            <span>&bull;</span>
+            <button type="button" onClick={() => onNavigate('/terms')} className="hover:text-sky-400">
+              Terms of Service
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
