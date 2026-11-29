@@ -104,7 +104,7 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
     <div className="min-h-screen">
       <header className="glass-topbar sticky top-0 z-30 flex flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-8">
         <div className="flex items-center gap-3">
-          <img src="/logo.png" alt="Mulika Mwizi" className="h-9 w-9 rounded-lg object-contain" />
+          <img src="/logo.png?v=2" alt="Mulika Mwizi" className="h-9 w-9 rounded-lg object-contain" />
           <div>
             <p className="text-sm font-bold">Mulika Mwizi — Owner Recovery View</p>
             <p className="font-mono text-[11px] text-muted">Device: {deviceId}</p>

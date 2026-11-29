@@ -53,7 +53,7 @@ export const AdminLogin: React.FC<Props> = ({
       <div className="glass-card w-full max-w-md p-7 shadow-2xl">
         <div className="mb-5 flex items-center justify-between">
           <div className="flex items-center gap-3">
-            <img src="/logo.png" alt="Mulika Mwizi" className="h-11 w-11 rounded-lg object-contain" />
+            <img src="/logo.png?v=2" alt="Mulika Mwizi" className="h-11 w-11 rounded-lg object-contain" />
             <div>
               <h1 className="text-lg font-bold tracking-tight">Mulika Mwizi</h1>
               <p className="text-xs text-muted">Device Security Portal (DMS)</p>

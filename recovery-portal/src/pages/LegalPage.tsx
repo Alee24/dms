@@ -151,7 +151,7 @@ export const LegalPage: React.FC<Props> = ({ doc, onNavigate }) => {
               onClick={() => onNavigate('/')}
               className="flex items-center gap-2.5 text-left hover:opacity-90"
             >
-              <img src="/logo.png" alt="DMS Mulika Mwizi" className="h-9 w-9 rounded-lg object-contain" />
+              <img src="/logo.png?v=2" alt="DMS Mulika Mwizi" className="h-9 w-9 rounded-lg object-contain" />
               <div>
                 <p className="text-sm font-bold leading-tight tracking-tight">DMS Mulika Mwizi</p>
                 <p className="text-[11px] text-muted">Legal &amp; Privacy Documentation</p>

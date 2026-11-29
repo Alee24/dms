@@ -3,12 +3,14 @@
 @tailwind utilities;
 
 :root {
-  --bg-page: #f1f5f9;
-  --bg-panel: rgba(255, 255, 255, 0.86);
+  --bg-page: #f8fafc;
+  --bg-panel: rgba(255, 255, 255, 0.94);
   --bg-panel-solid: #ffffff;
-  --bg-sidebar: rgba(255, 255, 255, 0.92);
+  --bg-subtle: #f1f5f9;
+  --bg-sidebar: rgba(255, 255, 255, 0.94);
   --bg-input: #f8fafc;
-  --border-subtle: rgba(15, 23, 42, 0.12);
+  --border-subtle: rgba(15, 23, 42, 0.10);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
   --text-primary: #0f172a;
   --text-secondary: #475569;
 }
@@ -17,14 +19,20 @@
   --bg-page: #071426;
   --bg-panel: rgba(16, 36, 61, 0.72);
   --bg-panel-solid: #10243d;
+  --bg-subtle: rgba(15, 23, 42, 0.45);
   --bg-sidebar: rgba(7, 20, 38, 0.92);
   --bg-input: rgba(7, 20, 38, 0.78);
   --border-subtle: rgba(148, 163, 184, 0.16);
+  --shadow-card: 0 10px 30px -15px rgba(0, 0, 0, 0.45);
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
   html,
   body {
     margin: 0;
@@ -33,6 +41,13 @@
     background-color: var(--bg-page);
     color: var(--text-primary);
     -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    background-image:
+      radial-gradient(circle at 12% 6%, rgba(37, 99, 235, 0.07), transparent 40%),
+      radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.06), transparent 38%);
+    background-attachment: fixed;
   }
 
   .dark body {
@@ -48,7 +63,13 @@
   backdrop-filter: blur(14px);
   -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--border-subtle);
-  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+  border-radius: 14px;
+}
+
+.surface-subtle {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
 }
 
 .glass-sidebar {

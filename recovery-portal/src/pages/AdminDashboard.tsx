@@ -181,7 +181,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
       {/* Brand */}
       <div className="flex items-center justify-between gap-2 border-b border-slate-500/15 px-4 py-4">
         <div className="flex items-center gap-2.5 overflow-hidden">
-          <img src="/logo.png" alt="Mulika Mwizi" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
+          <img src="/logo.png?v=2" alt="Mulika Mwizi" className="h-9 w-9 shrink-0 rounded-lg object-contain" />
           {(!collapsed || isMobile) && (
             <div className="min-w-0">
               <p className="truncate text-sm font-bold tracking-tight">

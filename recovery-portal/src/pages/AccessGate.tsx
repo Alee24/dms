@@ -45,7 +45,7 @@ export const AccessGate: React.FC<Props> = ({
     <div className="flex min-h-screen items-center justify-center p-4">
       <div className="glass-card w-full max-w-md p-7 shadow-2xl">
         <div className="mb-5 flex items-center gap-3">
-          <img src="/logo.png" alt="Mulika Mwizi" className="h-11 w-11 rounded-lg object-contain" />
+          <img src="/logo.png?v=2" alt="Mulika Mwizi" className="h-11 w-11 rounded-lg object-contain" />
           <div>
             <h1 className="text-lg font-bold tracking-tight">Mulika Mwizi</h1>
             <p className="text-xs text-muted">Account-Free Device Owner Recovery Portal</p>

@@ -9,20 +9,22 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue>({
-  theme: 'dark',
-  resolvedTheme: 'dark',
+  theme: 'light',
+  resolvedTheme: 'light',
   setTheme: () => undefined,
 });
 
+const THEME_STORAGE_KEY = 'mulika_theme_v2';
+
 export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [theme, setThemeState] = useState<ThemeMode>(() => {
-    const saved = localStorage.getItem('mulika_theme');
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
     if (saved === 'dark' || saved === 'light' || saved === 'system') return saved;
-    return 'dark';
+    return 'light';
   });
 
   const [systemDark, setSystemDark] = useState<boolean>(() =>
-    window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : true,
+    window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)').matches : false,
   );
 
   useEffect(() => {
@@ -46,7 +48,7 @@ export const ThemeProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [resolvedTheme]);
 
   const setTheme = (mode: ThemeMode) => {
-    localStorage.setItem('mulika_theme', mode);
+    localStorage.setItem(THEME_STORAGE_KEY, mode);
     setThemeState(mode);
   };
 
