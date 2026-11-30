@@ -23,6 +23,7 @@ import {
   CreateCouponDto,
   GrantTrialDto,
   RejectPaymentDto,
+  TestMpesaStkDto,
   UpdateBillingSettingsDto,
   UpdateLicenseDto,
 } from './admin.dto';
@@ -138,6 +139,23 @@ export class AdminController {
     return this.adminService.testMpesaConnection();
   }
 
+  @Post('settings/mpesa/test-stk')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Send a live test M-Pesa STK Push prompt (default KES 1) to verify end-to-end payment delivery.' })
+  testMpesaStkPush(
+    @Req() req: AuthenticatedUserRequest,
+    @Body() dto: TestMpesaStkDto,
+  ) {
+    return this.adminService.testMpesaStkPush(req.authUser!, dto, req.ip);
+  }
+
+  @Get('settings/mpesa/test-status/:checkoutRequestId')
+  @RequireStaffRoles(StaffRole.SUPER_ADMIN)
+  @ApiOperation({ summary: 'Query live Safaricom Daraja STK Push status for an admin test prompt.' })
+  queryTestMpesaStkStatus(@Param('checkoutRequestId') checkoutRequestId: string) {
+    return this.adminService.queryTestMpesaStkStatus(checkoutRequestId);
+  }
+
   @Post('users/grant-lifetime-bulk')
   @RequireStaffRoles(StaffRole.SUPER_ADMIN, StaffRole.SUPPORT_OFFICER)
   @ApiOperation({ summary: 'Grant free lifetime access to one or any number of users by ID, email, or phone.' })
@@ -188,5 +206,20 @@ export class AdminController {
   @ApiOperation({ summary: 'List front-camera recovery photos captured during active Alert Mode for a device.' })
   listDevicePhotos(@Param('deviceId') deviceId: string) {
     return this.adminService.listDevicePhotos(deviceId);
+  }
+
+  @Get('devices/:deviceId/recordings')
+  @ApiOperation({ summary: 'List ambient audio recordings captured during active Alert Mode for a device.' })
+  listDeviceRecordings(@Param('deviceId') deviceId: string) {
+    return this.adminService.listDeviceRecordings(deviceId);
+  }
+
+  @Get('evidence')
+  @ApiOperation({ summary: 'Unified feed of all captured recovery photos, audio recordings, and triggered alarm locations.' })
+  listAllEvidence(
+    @Query('deviceId') deviceId?: string,
+    @Query('search') search?: string,
+  ) {
+    return this.adminService.listAllEvidence(deviceId, search);
   }
 }

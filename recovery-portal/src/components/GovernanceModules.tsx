@@ -14,6 +14,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  Send,
   Server,
   ShieldCheck,
   Smartphone,
@@ -29,6 +30,8 @@ import {
   AdminPayment,
   AdminUser,
   BillingSettings,
+  MpesaTestStatusResponse,
+  MpesaTestStkResponse,
 } from '../api/adminApi';
 import {
   enterpriseApi,
@@ -1590,6 +1593,14 @@ export const MpesaSettingsView: React.FC<{
     message: string;
   } | null>(null);
 
+  // Live End-to-End Test STK Push state
+  const [testPhone, setTestPhone] = useState('');
+  const [testAmount, setTestAmount] = useState(1);
+  const [sendingStk, setSendingStk] = useState(false);
+  const [stkResult, setStkResult] = useState<MpesaTestStkResponse | null>(null);
+  const [checkingStkStatus, setCheckingStkStatus] = useState(false);
+  const [stkStatusRes, setStkStatusRes] = useState<MpesaTestStatusResponse | null>(null);
+
   // Editable form state
   const [feeKes, setFeeKes] = useState(100);
   const [feeUsd, setFeeUsd] = useState(1);
@@ -1691,6 +1702,47 @@ export const MpesaSettingsView: React.FC<{
     }
   };
 
+  const handleSendTestStk = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (testPhone.trim().length < 9) {
+      onNotify('Enter a valid Kenyan M-Pesa phone number (e.g. 0712345678).');
+      return;
+    }
+    setSendingStk(true);
+    setStkResult(null);
+    setStkStatusRes(null);
+    try {
+      const res = await adminApi.testMpesaStkPush(token, {
+        phoneNumber: testPhone.trim(),
+        amount: Math.max(1, Number(testAmount) || 1),
+      });
+      setStkResult(res);
+      onNotify(res.message);
+    } catch (err) {
+      const msg = (err as Error).message;
+      setStkResult({ ok: false, environment: mpesaEnv, message: msg });
+      onNotify(msg);
+    } finally {
+      setSendingStk(false);
+    }
+  };
+
+  const handleCheckTestStkStatus = async () => {
+    if (!stkResult?.checkoutRequestId) return;
+    setCheckingStkStatus(true);
+    try {
+      const res = await adminApi.queryTestMpesaStkStatus(token, stkResult.checkoutRequestId);
+      setStkStatusRes(res);
+      onNotify(res.message);
+    } catch (err) {
+      const msg = (err as Error).message;
+      setStkStatusRes({ ok: false, status: 'ERROR', message: msg });
+      onNotify(msg);
+    } finally {
+      setCheckingStkStatus(false);
+    }
+  };
+
   if (loading && !settings) {
     return (
       <div className="glass-card p-8 text-center text-xs text-muted">
@@ -1705,25 +1757,25 @@ export const MpesaSettingsView: React.FC<{
 
   return (
     <div className="space-y-5">
-      {/* Header & Live Configuration Badge */}
+      {/* Header & Live Configuration Status */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="flex items-center gap-2 text-xl font-semibold">
-            <Smartphone className="h-5 w-5 text-emerald-400" />
+          <h1 className="flex items-center gap-2 text-xl font-bold tracking-tight">
+            <Smartphone className="h-5 w-5 text-emerald-600 dark:text-emerald-400" />
             M-Pesa STK Push &amp; Payment API
           </h1>
           <p className="text-xs text-muted">
-            Configure Safaricom Daraja M-Pesa API credentials, license fee, and default trial period.
-            Secrets are encrypted with AES-256-GCM on the server and never returned to the browser.
+            Configure Safaricom Daraja API credentials, verify live OAuth &amp; real STK Push
+            prompts, and monitor automated lifetime activations.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold ${
+            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-bold ${
               settings?.mpesaStkConfigured
-                ? 'border border-emerald-400/40 bg-emerald-500/15 text-emerald-300'
-                : 'border border-amber-400/40 bg-amber-500/15 text-amber-300'
+                ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                : 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-400/40 dark:bg-amber-500/15 dark:text-amber-300'
             }`}
           >
             {settings?.mpesaStkConfigured ? (
@@ -1733,7 +1785,7 @@ export const MpesaSettingsView: React.FC<{
               </>
             ) : (
               <>
-                <AlertCircle className="h-3.5 w-3.5" /> Incomplete M-Pesa API Setup
+                <AlertCircle className="h-3.5 w-3.5" /> Incomplete M-Pesa Setup
               </>
             )}
           </span>
@@ -1741,15 +1793,15 @@ export const MpesaSettingsView: React.FC<{
             type="button"
             disabled={testing}
             onClick={() => void handleTestConnection()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-primary px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
           >
             <Zap className="h-3.5 w-3.5" />
-            {testing ? 'Testing Safaricom...' : 'Test Safaricom Connection'}
+            {testing ? 'Testing OAuth...' : 'Test OAuth Connection'}
           </button>
           <button
             type="button"
             onClick={() => void loadAll()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-500/25 px-3 py-1.5 text-xs font-medium hover:bg-white/5"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600/60 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-800"
           >
             <RefreshCw className="h-3.5 w-3.5" /> Refresh
           </button>
@@ -1758,20 +1810,20 @@ export const MpesaSettingsView: React.FC<{
 
       {testResult && (
         <div
-          className={`flex items-start gap-2.5 rounded-xl border p-3.5 text-xs ${
+          className={`flex items-start gap-2.5 rounded-xl border p-4 text-xs shadow-xs ${
             testResult.ok
-              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200'
-              : 'border-red-400/40 bg-red-500/15 text-red-200'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-200'
+              : 'border-red-200 bg-red-50 text-red-900 dark:border-red-400/40 dark:bg-red-500/15 dark:text-red-200'
           }`}
         >
           {testResult.ok ? (
-            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
           ) : (
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-400" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
           )}
           <div>
-            <p className="font-semibold">
-              Safaricom Daraja ({testResult.environment.toUpperCase()}):{' '}
+            <p className="font-bold">
+              Safaricom Daraja OAuth ({testResult.environment.toUpperCase()}):{' '}
               {testResult.ok ? 'Connection Verified' : 'Connection Failed'}
             </p>
             <p className="mt-0.5 opacity-90">{testResult.message}</p>
@@ -1783,18 +1835,18 @@ export const MpesaSettingsView: React.FC<{
       <form onSubmit={handleSave} className="space-y-4 text-xs">
         {/* Section 1: Pricing & Trial Defaults */}
         <div className="glass-card space-y-4 p-5">
-          <div className="flex items-center justify-between">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <CreditCard className="h-4 w-4 text-sky-400" />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-bold">
+              <CreditCard className="h-4 w-4 text-blue-600 dark:text-sky-400" />
               License Pricing &amp; Default Trial Period
             </h2>
             <span className="text-[11px] text-muted">
-              Applied immediately on the mobile app Payment screen
+              Applied immediately on the mobile app &amp; public website pricing
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="space-y-1">
-              <span className="text-muted">Kenya One-Time Fee (KES)</span>
+          <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">Kenya One-Time Fee (KES)</span>
               <input
                 disabled={!isSuperAdmin}
                 type="number"
@@ -1804,8 +1856,8 @@ export const MpesaSettingsView: React.FC<{
                 className="field-input w-full font-mono"
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-muted">International Fee (USD $)</span>
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">International Fee (USD $)</span>
               <input
                 disabled={!isSuperAdmin}
                 type="number"
@@ -1816,8 +1868,8 @@ export const MpesaSettingsView: React.FC<{
                 className="field-input w-full font-mono"
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-muted">Default Free Trial (Days)</span>
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">Default Free Trial (Days)</span>
               <input
                 disabled={!isSuperAdmin}
                 type="number"
@@ -1828,8 +1880,8 @@ export const MpesaSettingsView: React.FC<{
                 className="field-input w-full font-mono"
               />
             </label>
-            <label className="space-y-1">
-              <span className="text-muted">M-Pesa Account Reference</span>
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">M-Pesa Account Reference</span>
               <input
                 disabled={!isSuperAdmin}
                 maxLength={12}
@@ -1845,18 +1897,19 @@ export const MpesaSettingsView: React.FC<{
         {/* Section 2: Safaricom Daraja API Credentials */}
         <div className="glass-card space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <KeyRound className="h-4 w-4 text-emerald-400" />
+            <h2 className="flex items-center gap-2 text-sm font-bold">
+              <KeyRound className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               Safaricom M-Pesa Daraja API Credentials
             </h2>
-            <span className="inline-flex items-center gap-1 rounded-md bg-slate-800/70 px-2.5 py-1 text-[10px] text-slate-300">
-              <Lock className="h-3 w-3 text-emerald-400" /> AES-256-GCM Encrypted at Rest
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+              <Lock className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> AES-256-GCM
+              Encrypted at Rest
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-            <label className="space-y-1">
-              <span className="text-muted">Safaricom Environment</span>
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4">
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">Safaricom Environment</span>
               <select
                 disabled={!isSuperAdmin}
                 value={mpesaEnv}
@@ -1865,13 +1918,13 @@ export const MpesaSettingsView: React.FC<{
                 }
                 className="field-input w-full"
               >
-                <option value="production">Production (Live — api.safaricom.co.ke)</option>
-                <option value="sandbox">Sandbox (Testing — sandbox.safaricom.co.ke)</option>
+                <option value="production">Production (Live)</option>
+                <option value="sandbox">Sandbox (Testing)</option>
               </select>
             </label>
 
-            <label className="space-y-1">
-              <span className="text-muted">Transaction Type</span>
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">Transaction Type</span>
               <select
                 disabled={!isSuperAdmin}
                 value={mpesaTransactionType}
@@ -1879,35 +1932,35 @@ export const MpesaSettingsView: React.FC<{
                 className="field-input w-full"
               >
                 <option value="CustomerPayBillOnline">PayBill (CustomerPayBillOnline)</option>
-                <option value="CustomerBuyGoodsOnline">Buy Goods / Till (CustomerBuyGoodsOnline)</option>
+                <option value="CustomerBuyGoodsOnline">Buy Goods / Till</option>
               </select>
             </label>
 
-            <label className="space-y-1">
-              <span className="text-muted">Business Shortcode / Store No.</span>
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">Business Shortcode / Store No.</span>
               <input
                 disabled={!isSuperAdmin}
                 value={mpesaShortcode}
                 onChange={(e) => setMpesaShortcode(e.target.value)}
-                placeholder="e.g. 174379 or Paybill/HO Store"
+                placeholder="e.g. 4007897"
                 className="field-input w-full font-mono"
               />
             </label>
 
-            <label className="space-y-1">
-              <span className="text-muted">Party B / Till Number (Optional)</span>
+            <label className="space-y-1.5">
+              <span className="font-medium text-muted">Party B / Till Number (Optional)</span>
               <input
                 disabled={!isSuperAdmin}
                 value={mpesaPartyB}
                 onChange={(e) => setMpesaPartyB(e.target.value)}
-                placeholder="Defaults to Shortcode if blank"
+                placeholder="Defaults to Shortcode"
                 className="field-input w-full font-mono"
               />
             </label>
           </div>
 
-          <label className="block space-y-1">
-            <span className="text-muted">Safaricom STK Callback URL (HTTPS required)</span>
+          <label className="block space-y-1.5">
+            <span className="font-medium text-muted">Safaricom STK Callback URL (HTTPS required)</span>
             <div className="flex gap-2">
               <input
                 disabled={!isSuperAdmin}
@@ -1922,22 +1975,22 @@ export const MpesaSettingsView: React.FC<{
                   void navigator.clipboard.writeText(mpesaCallbackUrl);
                   onNotify('Copied M-Pesa callback URL.');
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-slate-500/30 px-3 py-2 text-xs hover:bg-white/5"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
               >
                 <Copy className="h-3.5 w-3.5" /> Copy
               </button>
             </div>
           </label>
 
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <label className="space-y-1">
+          <div className="grid grid-cols-1 gap-3.5 md:grid-cols-3">
+            <label className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-muted">Daraja Consumer Key</span>
+                <span className="font-medium text-muted">Daraja Consumer Key</span>
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                     settings?.hasConsumerKey
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-amber-500/20 text-amber-300'
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300'
                   }`}
                 >
                   {settings?.hasConsumerKey ? 'Saved' : 'Missing'}
@@ -1951,21 +2004,21 @@ export const MpesaSettingsView: React.FC<{
                 onChange={(e) => setConsumerKey(e.target.value)}
                 placeholder={
                   settings?.hasConsumerKey
-                    ? 'Configured — leave blank to keep existing'
+                    ? 'Saved — leave blank to keep'
                     : 'Paste Safaricom Consumer Key'
                 }
                 className="field-input w-full font-mono"
               />
             </label>
 
-            <label className="space-y-1">
+            <label className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-muted">Daraja Consumer Secret</span>
+                <span className="font-medium text-muted">Daraja Consumer Secret</span>
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                     settings?.hasConsumerSecret
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-amber-500/20 text-amber-300'
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300'
                   }`}
                 >
                   {settings?.hasConsumerSecret ? 'Saved' : 'Missing'}
@@ -1979,21 +2032,21 @@ export const MpesaSettingsView: React.FC<{
                 onChange={(e) => setConsumerSecret(e.target.value)}
                 placeholder={
                   settings?.hasConsumerSecret
-                    ? 'Configured — leave blank to keep existing'
+                    ? 'Saved — leave blank to keep'
                     : 'Paste Safaricom Consumer Secret'
                 }
                 className="field-input w-full font-mono"
               />
             </label>
 
-            <label className="space-y-1">
+            <label className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-muted">Lipa Na M-Pesa Online Passkey</span>
+                <span className="font-medium text-muted">Lipa Na M-Pesa Online Passkey</span>
                 <span
-                  className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                  className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                     settings?.hasPasskey
-                      ? 'bg-emerald-500/20 text-emerald-400'
-                      : 'bg-amber-500/20 text-amber-300'
+                      ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300'
                   }`}
                 >
                   {settings?.hasPasskey ? 'Saved' : 'Missing'}
@@ -2007,7 +2060,7 @@ export const MpesaSettingsView: React.FC<{
                 onChange={(e) => setPasskey(e.target.value)}
                 placeholder={
                   settings?.hasPasskey
-                    ? 'Configured — leave blank to keep existing'
+                    ? 'Saved — leave blank to keep'
                     : 'Paste Safaricom Online Passkey'
                 }
                 className="field-input w-full font-mono"
@@ -2015,22 +2068,34 @@ export const MpesaSettingsView: React.FC<{
             </label>
           </div>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <p className="text-[11px] text-muted">
-              Once saved, users on the mobile app enter their phone number, confirm their M-Pesa PIN,
-              and their lifetime license is automatically activated via callback &amp; live status verification.
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-3 dark:border-slate-700/60">
+            <p className="max-w-xl text-[11px] text-muted">
+              Once saved, users on the mobile app enter their phone number, confirm their M-Pesa
+              PIN, and their lifetime license activates automatically via callback &amp; live status
+              query.
             </p>
             {isSuperAdmin ? (
-              <button
-                type="submit"
-                disabled={saving}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 font-semibold text-white hover:bg-emerald-500 disabled:opacity-50"
-              >
-                <CheckCircle2 className="h-4 w-4" />
-                {saving ? 'Saving Credentials...' : 'Save M-Pesa API Settings'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={testing}
+                  onClick={() => void handleTestConnection()}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-4 py-2.5 font-semibold text-blue-700 transition hover:bg-blue-100 disabled:opacity-50 dark:border-sky-400/40 dark:bg-sky-500/15 dark:text-sky-300"
+                >
+                  <Zap className="h-4 w-4" />
+                  {testing ? 'Testing...' : 'Test OAuth Config'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2.5 font-semibold text-white shadow-xs transition hover:bg-emerald-700 disabled:opacity-50"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  {saving ? 'Saving Credentials...' : 'Save M-Pesa API Settings'}
+                </button>
+              </div>
             ) : (
-              <span className="text-[11px] text-amber-300">
+              <span className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
                 Only Super Admins can edit M-Pesa API credentials.
               </span>
             )}
@@ -2038,10 +2103,117 @@ export const MpesaSettingsView: React.FC<{
         </div>
       </form>
 
-      {/* Section 3: Recent M-Pesa Transactions */}
+      {/* Section 3: LIVE END-TO-END TEST STK PUSH (Verify Users Can Actually Pay!) */}
+      {isSuperAdmin && (
+        <form onSubmit={handleSendTestStk} className="glass-card space-y-4 p-5 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-2 text-sm font-bold">
+                <Send className="h-4 w-4 text-blue-600 dark:text-sky-400" />
+                Live End-to-End Payment Verification (Send Test M-Pesa Prompt)
+              </h2>
+              <p className="mt-0.5 text-[11px] text-muted">
+                Send a real KES 1 M-Pesa PIN prompt to your own Safaricom phone to prove your
+                Shortcode, Party B, Passkey, and Callback URL work end-to-end for users.
+              </p>
+            </div>
+            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-1 text-[10px] font-bold text-blue-700 dark:border-sky-400/30 dark:bg-sky-500/15 dark:text-sky-300">
+              LIVE DARAJA STK CHECK
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
+            <label className="space-y-1 sm:col-span-5">
+              <span className="font-medium text-muted">Test Safaricom Phone Number</span>
+              <input
+                required
+                value={testPhone}
+                onChange={(e) => setTestPhone(e.target.value)}
+                placeholder="e.g. 0712345678 or 254712345678"
+                className="field-input w-full font-mono"
+              />
+            </label>
+            <label className="space-y-1 sm:col-span-3">
+              <span className="font-medium text-muted">Test Amount (KES)</span>
+              <input
+                type="number"
+                min={1}
+                max={10000}
+                value={testAmount}
+                onChange={(e) => setTestAmount(Number(e.target.value))}
+                className="field-input w-full font-mono"
+              />
+            </label>
+            <div className="flex items-end sm:col-span-4">
+              <button
+                type="submit"
+                disabled={sendingStk || !settings?.mpesaStkConfigured}
+                className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2.5 font-semibold text-white shadow-xs transition hover:bg-blue-700 disabled:opacity-50"
+              >
+                <Send className="h-4 w-4" />
+                {sendingStk
+                  ? 'Sending M-Pesa Prompt...'
+                  : `Send Test Prompt (KES ${Math.max(1, Number(testAmount) || 1)})`}
+              </button>
+            </div>
+          </div>
+
+          {stkResult && (
+            <div
+              className={`space-y-2.5 rounded-xl border p-4 ${
+                stkResult.ok
+                  ? 'border-emerald-200 bg-emerald-50/90 text-emerald-950 dark:border-emerald-400/40 dark:bg-emerald-500/15 dark:text-emerald-100'
+                  : 'border-red-200 bg-red-50/90 text-red-950 dark:border-red-400/40 dark:bg-red-500/15 dark:text-red-100'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 font-bold">
+                  {stkResult.ok ? (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  ) : (
+                    <AlertCircle className="h-4 w-4 text-red-600 dark:text-red-400" />
+                  )}
+                  {stkResult.ok
+                    ? `STK Prompt Delivered (${stkResult.environment.toUpperCase()})`
+                    : `STK Push Failed (${stkResult.stage ?? 'ERROR'}${stkResult.errorCode ? ` • ${stkResult.errorCode}` : ''})`}
+                </p>
+                {stkResult.ok && stkResult.checkoutRequestId && (
+                  <button
+                    type="button"
+                    disabled={checkingStkStatus}
+                    onClick={() => void handleCheckTestStkStatus()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-700 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-emerald-800 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${checkingStkStatus ? 'animate-spin' : ''}`}
+                    />
+                    {checkingStkStatus ? 'Querying Safaricom...' : 'Check Live Prompt Status'}
+                  </button>
+                )}
+              </div>
+              <p>{stkResult.message}</p>
+              {stkResult.checkoutRequestId && (
+                <p className="font-mono text-[11px] opacity-80">
+                  CheckoutRequestID: {stkResult.checkoutRequestId} &bull; Shortcode:{' '}
+                  {stkResult.shortcode} &bull; Type: {stkResult.transactionType}
+                </p>
+              )}
+              {stkStatusRes && (
+                <div className="rounded-lg border border-slate-300/60 bg-white/80 p-2.5 text-[11px] text-slate-900 dark:border-white/15 dark:bg-slate-950/50 dark:text-slate-100">
+                  <strong>Live Safaricom Query ({stkStatusRes.status}):</strong>{' '}
+                  {stkStatusRes.message}
+                  {stkStatusRes.resultCode ? ` (Code: ${stkStatusRes.resultCode})` : ''}
+                </div>
+              )}
+            </div>
+          )}
+        </form>
+      )}
+
+      {/* Section 4: Recent M-Pesa Transactions */}
       <div className="glass-card overflow-x-auto">
-        <div className="flex items-center justify-between border-b border-slate-500/20 px-4 py-3">
-          <h2 className="text-sm font-semibold">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 py-3.5 dark:border-slate-700/60">
+          <h2 className="text-sm font-bold">
             Recent M-Pesa Transactions ({mpesaPayments.length})
           </h2>
           <span className="text-[11px] text-muted">
@@ -2050,18 +2222,18 @@ export const MpesaSettingsView: React.FC<{
         </div>
         <table className="w-full text-left text-xs">
           <thead>
-            <tr className="border-b border-slate-500/20 text-muted">
-              <th className="p-3 font-medium">User</th>
-              <th className="p-3 font-medium">M-Pesa Phone</th>
-              <th className="p-3 font-medium">Amount</th>
-              <th className="p-3 font-medium">Receipt / Ref</th>
-              <th className="p-3 font-medium">Status</th>
-              <th className="p-3 font-medium">Date</th>
+            <tr className="border-b border-slate-200 bg-slate-50/80 text-muted dark:border-slate-700/60 dark:bg-slate-900/40">
+              <th className="p-3 font-semibold">User</th>
+              <th className="p-3 font-semibold">M-Pesa Phone</th>
+              <th className="p-3 font-semibold">Amount</th>
+              <th className="p-3 font-semibold">Receipt / Ref</th>
+              <th className="p-3 font-semibold">Status</th>
+              <th className="p-3 font-semibold">Date</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-slate-500/15">
+          <tbody className="divide-y divide-slate-200/70 dark:divide-slate-700/40">
             {mpesaPayments.map((p) => (
-              <tr key={p.id} className="hover:bg-white/5">
+              <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-white/5">
                 <td className="p-3">
                   <p className="font-semibold">{p.user?.fullName ?? '—'}</p>
                   <p className="text-[11px] text-muted">{p.user?.email ?? ''}</p>
@@ -2075,18 +2247,21 @@ export const MpesaSettingsView: React.FC<{
                 </td>
                 <td className="p-3">
                   <span
-                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold ${
+                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold ${
                       p.status === 'COMPLETED'
-                        ? 'bg-emerald-500/20 text-emerald-400'
+                        ? 'bg-emerald-50 text-emerald-700 ring-1 ring-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:ring-emerald-500/30'
                         : p.status === 'PENDING'
-                          ? 'bg-amber-500/20 text-amber-300'
-                          : 'bg-red-500/20 text-red-400'
+                          ? 'bg-amber-50 text-amber-800 ring-1 ring-amber-200 dark:bg-amber-500/20 dark:text-amber-300 dark:ring-amber-500/30'
+                          : 'bg-red-50 text-red-700 ring-1 ring-red-200 dark:bg-red-500/20 dark:text-red-300 dark:ring-red-500/30'
                     }`}
                   >
                     {p.status}
                   </span>
                   {p.notes && (
-                    <p className="mt-0.5 max-w-[220px] truncate text-[10px] text-muted" title={p.notes}>
+                    <p
+                      className="mt-0.5 max-w-[220px] truncate text-[10px] text-muted"
+                      title={p.notes}
+                    >
                       {p.notes}
                     </p>
                   )}
@@ -2097,7 +2272,8 @@ export const MpesaSettingsView: React.FC<{
             {mpesaPayments.length === 0 && (
               <tr>
                 <td colSpan={6} className="p-8 text-center text-muted">
-                  No M-Pesa transactions yet. Once users pay from the mobile app, receipts appear here automatically.
+                  No M-Pesa transactions yet. Once users pay from the mobile app, receipts appear
+                  here automatically.
                 </td>
               </tr>
             )}

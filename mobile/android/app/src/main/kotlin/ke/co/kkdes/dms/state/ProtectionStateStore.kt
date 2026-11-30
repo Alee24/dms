@@ -545,8 +545,65 @@ class ProtectionStateStore(context: Context) {
         }
     }
 
+    private fun pendingRecordingsFile(): File =
+        File(appContext.filesDir, "pending_recovery_recordings.json")
+
+    @Synchronized
+    fun enqueuePendingRecording(record: JSONObject) {
+        if (!isUserUnlocked()) return
+        runCatching {
+            val file = pendingRecordingsFile()
+            val arr = if (file.exists()) JSONArray(file.readText()) else JSONArray()
+            val newId = record.optString("clientRecordingId")
+            for (i in 0 until arr.length()) {
+                if (arr.getJSONObject(i).optString("clientRecordingId") == newId) return
+            }
+            arr.put(record)
+            val bounded = JSONArray()
+            val start = maxOf(0, arr.length() - MAX_PENDING_RECORDINGS)
+            for (i in start until arr.length()) {
+                bounded.put(arr.getJSONObject(i))
+            }
+            file.writeText(bounded.toString())
+        }
+    }
+
+    @Synchronized
+    fun getPendingRecordings(): List<JSONObject> {
+        if (!isUserUnlocked()) return emptyList()
+        return runCatching {
+            val file = pendingRecordingsFile()
+            if (!file.exists()) return emptyList()
+            val arr = JSONArray(file.readText())
+            val list = mutableListOf<JSONObject>()
+            for (i in 0 until arr.length()) {
+                list.add(arr.getJSONObject(i))
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    @Synchronized
+    fun removeSyncedRecordings(acknowledgedIds: Set<String>) {
+        if (acknowledgedIds.isEmpty() || !isUserUnlocked()) return
+        runCatching {
+            val file = pendingRecordingsFile()
+            if (!file.exists()) return
+            val arr = JSONArray(file.readText())
+            val remaining = JSONArray()
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                if (!acknowledgedIds.contains(obj.optString("clientRecordingId"))) {
+                    remaining.put(obj)
+                }
+            }
+            file.writeText(remaining.toString())
+        }
+    }
+
     companion object {
         private const val MAX_PENDING_PHOTOS = 20
+        private const val MAX_PENDING_RECORDINGS = 15
         private const val ENC_PREFS_NAME = "dms_state_encrypted_store"
         private const val DIRECT_BOOT_PREFS = "dms_direct_boot_mirror"
         private const val KEY_DIRECT_BOOT_LOST_MODE = "direct_boot_lost_mode"

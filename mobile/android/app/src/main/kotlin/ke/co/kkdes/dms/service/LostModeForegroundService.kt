@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat
 import ke.co.kkdes.dms.R
 import ke.co.kkdes.dms.admin.DeviceLockManager
 import ke.co.kkdes.dms.alarm.RecoveryAlarmEngine
+import ke.co.kkdes.dms.audio.AlertAudioRecorder
 import ke.co.kkdes.dms.camera.AlertCameraAndFlashEngine
 import ke.co.kkdes.dms.capability.EnterpriseCapabilityManager
 import ke.co.kkdes.dms.gps.GpsRecoveryEngine
@@ -45,6 +46,7 @@ class LostModeForegroundService : Service() {
     private lateinit var stateStore: ProtectionStateStore
     private lateinit var alarmEngine: RecoveryAlarmEngine
     private lateinit var cameraFlashEngine: AlertCameraAndFlashEngine
+    private lateinit var audioRecorder: AlertAudioRecorder
     private lateinit var gpsEngine: GpsRecoveryEngine
     private lateinit var connectivityMonitor: ConnectivityMonitor
     private lateinit var lockManager: DeviceLockManager
@@ -100,9 +102,12 @@ class LostModeForegroundService : Service() {
                     }
                     // Keep the Lost Mode Alert screen in front whenever the screen wakes
                     launchLostModeOverlay(promptBiometric = false)
-                    // Capture front-camera recovery photo whenever someone wakes/uses the locked phone
+                    // Capture front-camera recovery photo & short ambient clip when screen wakes during Alert Mode
                     if (stateStore.isUserUnlocked()) {
                         cameraFlashEngine.captureFrontPhoto("SCREEN_INTERACTION") {
+                            LocationSyncWorker.enqueueSync(this@LostModeForegroundService)
+                        }
+                        audioRecorder.captureAmbientClip("SCREEN_INTERACTION") {
                             LocationSyncWorker.enqueueSync(this@LostModeForegroundService)
                         }
                     }
@@ -116,6 +121,7 @@ class LostModeForegroundService : Service() {
         stateStore = ProtectionStateStore(this)
         alarmEngine = RecoveryAlarmEngine(this)
         cameraFlashEngine = AlertCameraAndFlashEngine(this)
+        audioRecorder = AlertAudioRecorder(this)
         gpsEngine = GpsRecoveryEngine(this)
         connectivityMonitor = ConnectivityMonitor(this)
         lockManager = DeviceLockManager(this)
@@ -226,7 +232,8 @@ class LostModeForegroundService : Service() {
                 val fullTypes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA or
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 } else {
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
                         ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
@@ -305,8 +312,11 @@ class LostModeForegroundService : Service() {
                 LocationSyncWorker.enqueueSync(this)
             }
 
-            // Capture immediate front-camera recovery photo on alert activation + monitor movement
+            // Capture immediate front-camera recovery photo + short ambient audio clip on alert activation
             cameraFlashEngine.captureFrontPhoto("ALERT_ACTIVATED") {
+                LocationSyncWorker.enqueueSync(this)
+            }
+            audioRecorder.captureAmbientClip("ALERT_ACTIVATED") {
                 LocationSyncWorker.enqueueSync(this)
             }
             cameraFlashEngine.startMovementMonitoring {
@@ -329,6 +339,7 @@ class LostModeForegroundService : Service() {
         overlayWindowManager.dismiss()
         alarmEngine.stop()
         cameraFlashEngine.stopAll()
+        audioRecorder.stopAll()
         gpsEngine.stopTracking()
         connectivityMonitor.unregisterCallback()
         unregisterScreenGuard()

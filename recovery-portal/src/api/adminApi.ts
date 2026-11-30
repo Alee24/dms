@@ -173,6 +173,107 @@ export interface RecoveryPhotoItem {
   uploadedAt: string;
 }
 
+export interface RecoveryRecordingItem {
+  id: string;
+  clientRecordingId: string;
+  incidentId: string | null;
+  triggerReason: string;
+  mimeType: string;
+  audioDataUrl: string;
+  durationSeconds: number;
+  byteSize: number;
+  batteryPercent: number | null;
+  recordedAt: string;
+  uploadedAt: string;
+}
+
+export interface EvidenceDeviceOwner {
+  fullName: string;
+  phoneNumber: string | null;
+  email: string;
+}
+
+export interface EvidencePhotoEntry extends RecoveryPhotoItem {
+  deviceId: string;
+  appDeviceId: string;
+  deviceLabel: string;
+  owner: EvidenceDeviceOwner | null;
+  incident: { id: string; clientIncidentId: string; status: string; triggerSource: string } | null;
+}
+
+export interface EvidenceRecordingEntry extends RecoveryRecordingItem {
+  deviceId: string;
+  appDeviceId: string;
+  deviceLabel: string;
+  owner: EvidenceDeviceOwner | null;
+  incident: { id: string; clientIncidentId: string; status: string; triggerSource: string } | null;
+}
+
+export interface EvidenceLocationEntry {
+  id: string;
+  deviceId: string;
+  appDeviceId: string;
+  deviceLabel: string;
+  owner: EvidenceDeviceOwner | null;
+  incident: {
+    id: string;
+    clientIncidentId: string;
+    status: string;
+    triggerSource: string;
+    activatedAt: string;
+  } | null;
+  latitude: number;
+  longitude: number;
+  accuracyMeters: number;
+  provider: string;
+  batteryPercent: number | null;
+  connectivityStatus: string | null;
+  recordedAt: string;
+  uploadedAt: string;
+}
+
+export interface EvidenceHubResponse {
+  summary: {
+    totalPhotos: number;
+    totalRecordings: number;
+    totalLocations: number;
+    triggeredDevicesCount: number;
+  };
+  devices: Array<{
+    id: string;
+    appDeviceId: string;
+    nickname: string | null;
+    manufacturer: string | null;
+    model: string | null;
+  }>;
+  photos: EvidencePhotoEntry[];
+  recordings: EvidenceRecordingEntry[];
+  locations: EvidenceLocationEntry[];
+}
+
+export interface MpesaTestStkResponse {
+  ok: boolean;
+  environment: string;
+  stage?: string;
+  phoneNumber?: string;
+  amount?: number;
+  shortcode?: string;
+  partyB?: string;
+  transactionType?: string;
+  checkoutRequestId?: string;
+  merchantRequestId?: string;
+  customerMessage?: string;
+  errorCode?: string;
+  message: string;
+}
+
+export interface MpesaTestStatusResponse {
+  ok: boolean;
+  status: 'COMPLETED' | 'PENDING' | 'FAILED' | 'ERROR';
+  resultCode?: string;
+  message: string;
+}
+
 const API_BASE = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/$/, '');
 
 async function request<T>(
@@ -310,6 +411,20 @@ export const adminApi = {
       message: string;
     }>('/api/v1/admin/settings/mpesa/test', { method: 'POST' }, token),
 
+  testMpesaStkPush: (token: string, payload: { phoneNumber: string; amount?: number }) =>
+    request<MpesaTestStkResponse>(
+      '/api/v1/admin/settings/mpesa/test-stk',
+      { method: 'POST', body: JSON.stringify(payload) },
+      token,
+    ),
+
+  queryTestMpesaStkStatus: (token: string, checkoutRequestId: string) =>
+    request<MpesaTestStatusResponse>(
+      `/api/v1/admin/settings/mpesa/test-status/${encodeURIComponent(checkoutRequestId)}`,
+      {},
+      token,
+    ),
+
   grantLifetimeBulk: (
     token: string,
     payload: { userIds?: string[]; identifiers?: string[]; note?: string },
@@ -360,4 +475,19 @@ export const adminApi = {
       {},
       token,
     ),
+
+  listDeviceRecordings: (token: string, deviceId: string) =>
+    request<{ deviceId: string; appDeviceId: string; recordings: RecoveryRecordingItem[] }>(
+      `/api/v1/admin/devices/${encodeURIComponent(deviceId)}/recordings`,
+      {},
+      token,
+    ),
+
+  listAllEvidence: (token: string, deviceId?: string, search?: string) => {
+    const qs = new URLSearchParams();
+    if (deviceId && deviceId !== 'ALL') qs.set('deviceId', deviceId);
+    if (search && search.trim()) qs.set('search', search.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return request<EvidenceHubResponse>(`/api/v1/admin/evidence${suffix}`, {}, token);
+  },
 };

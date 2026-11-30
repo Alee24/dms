@@ -1,25 +1,67 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { IncidentStatus, Prisma } from '@prisma/client';
 import { encryptSensitiveField } from '../../common/crypto.util';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   SyncIncidentDto,
   SyncLocationsBatchDto,
   SyncPhotosBatchDto,
+  SyncRecordingsBatchDto,
   SyncSecurityEventsBatchDto,
   SyncStatusDto,
 } from './sync.dto';
 
 /**
  * One-way recovery data ingestion service.
- * NEVER returns remote device-control commands, activation flags, or alarm instructions.
+ * - NEVER returns remote device-control commands, activation flags, or alarm instructions.
+ * - STRICT PRIVACY & STORAGE GUARDRAIL: Only persists GPS locations, photos, audio recordings,
+ *   and status snapshots from devices that have been triggered (an active or recorded RecoveryIncident).
  */
 @Injectable()
 export class SyncService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Resolves triggered RecoveryIncidents for this device.
+   * Returns a map of clientIncidentId -> incident.id plus the latest active incident ID (if any).
+   * If a device has NOT been triggered (no matching incident and no ACTIVE/RECOVERY_PENDING incident),
+   * recovery evidence (locations, photos, recordings) is NOT saved to the database.
+   */
+  private async resolveTriggeredIncidents(
+    deviceDbId: string,
+    clientIncidentIds: string[],
+  ): Promise<{ incidentMap: Map<string, string>; activeIncidentId: string | null }> {
+    const [matched, activeInc] = await Promise.all([
+      clientIncidentIds.length > 0
+        ? this.prisma.recoveryIncident.findMany({
+            where: {
+              deviceId: deviceDbId,
+              clientIncidentId: { in: clientIncidentIds },
+            },
+            select: { id: true, clientIncidentId: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.recoveryIncident.findFirst({
+        where: {
+          deviceId: deviceDbId,
+          status: { in: [IncidentStatus.ACTIVE, IncidentStatus.RECOVERY_PENDING] },
+        },
+        orderBy: { activatedAt: 'desc' },
+        select: { id: true },
+      }),
+    ]);
+
+    const incidentMap = new Map<string, string>();
+    for (const inc of matched) {
+      incidentMap.set(inc.clientIncidentId, inc.id);
+    }
+    return {
+      incidentMap,
+      activeIncidentId: activeInc?.id ?? null,
+    };
+  }
+
   async ingestLocationBatch(deviceDbId: string, dto: SyncLocationsBatchDto) {
-    // Check batch idempotency first
     const existingBatch = await this.prisma.synchronizationLog.findUnique({
       where: {
         deviceId_batchId: { deviceId: deviceDbId, batchId: dto.batchId },
@@ -31,31 +73,22 @@ export class SyncService {
         idempotentReplay: true,
         acceptedRecordIds: [],
         duplicateRecordIds: dto.records.map((r) => r.clientRecordId),
+        rejectedRecordIds: [],
         acknowledgedAt: existingBatch.createdAt.toISOString(),
       };
     }
 
-    // Resolve any referenced clientIncidentIds scoped strictly to this device
-    const incidentIds = Array.from(
+    const clientIncidentIds = Array.from(
       new Set(
         dto.records
           .map((r) => r.clientIncidentId)
           .filter((v): v is string => Boolean(v)),
       ),
     );
-    const incidentMap = new Map<string, string>();
-    if (incidentIds.length > 0) {
-      const incidents = await this.prisma.recoveryIncident.findMany({
-        where: {
-          deviceId: deviceDbId,
-          clientIncidentId: { in: incidentIds },
-        },
-        select: { id: true, clientIncidentId: true },
-      });
-      for (const inc of incidents) {
-        incidentMap.set(inc.clientIncidentId, inc.id);
-      }
-    }
+    const { incidentMap, activeIncidentId } = await this.resolveTriggeredIncidents(
+      deviceDbId,
+      clientIncidentIds,
+    );
 
     const existingRecords = await this.prisma.locationRecord.findMany({
       where: {
@@ -68,6 +101,7 @@ export class SyncService {
 
     const acceptedRecordIds: string[] = [];
     const duplicateRecordIds: string[] = [];
+    const rejectedRecordIds: string[] = [];
     const toInsert: Prisma.LocationRecordCreateManyInput[] = [];
 
     for (const item of dto.records) {
@@ -75,13 +109,21 @@ export class SyncService {
         duplicateRecordIds.push(item.clientRecordId);
         continue;
       }
+
+      // STRICT TRIGGERED-ONLY RULE: only save locations tied to a triggered incident
+      const resolvedIncidentId =
+        (item.clientIncidentId ? incidentMap.get(item.clientIncidentId) : null) ??
+        activeIncidentId;
+      if (!resolvedIncidentId) {
+        rejectedRecordIds.push(item.clientRecordId);
+        continue;
+      }
+
       existingSet.add(item.clientRecordId);
       acceptedRecordIds.push(item.clientRecordId);
       toInsert.push({
         deviceId: deviceDbId,
-        incidentId: item.clientIncidentId
-          ? incidentMap.get(item.clientIncidentId) ?? null
-          : null,
+        incidentId: resolvedIncidentId,
         clientRecordId: item.clientRecordId,
         latitude: item.latitude,
         longitude: item.longitude,
@@ -115,9 +157,14 @@ export class SyncService {
           recordType: 'LOCATIONS',
           acceptedCount: acceptedRecordIds.length,
           duplicateCount: duplicateRecordIds.length,
-          rejectedCount: 0,
+          rejectedCount: rejectedRecordIds.length,
           latencyMs: Math.max(1, Date.now() - t0),
-          status: 'ACCEPTED',
+          status:
+            acceptedRecordIds.length === 0 && rejectedRecordIds.length > 0
+              ? 'REJECTED'
+              : rejectedRecordIds.length > 0
+                ? 'PARTIAL'
+                : 'ACCEPTED',
         },
       });
 
@@ -132,12 +179,44 @@ export class SyncService {
       idempotentReplay: false,
       acceptedRecordIds,
       duplicateRecordIds,
+      rejectedRecordIds,
       acknowledgedAt: now.toISOString(),
     };
   }
 
   async ingestStatus(deviceDbId: string, dto: SyncStatusDto) {
     const now = new Date();
+
+    // Only persist DeviceStatusRecord rows when triggered (LOST_MODE / active incident).
+    // For idle/standby devices, simply refresh lastSyncAt and metadata without storing telemetry history.
+    const activeInc = await this.prisma.recoveryIncident.findFirst({
+      where: {
+        deviceId: deviceDbId,
+        status: { in: [IncidentStatus.ACTIVE, IncidentStatus.RECOVERY_PENDING] },
+      },
+      select: { id: true },
+    });
+    const isTriggered = dto.protectionState === 'LOST_MODE' || Boolean(activeInc);
+
+    if (!isTriggered) {
+      await this.prisma.device.update({
+        where: { id: deviceDbId },
+        data: {
+          lastSyncAt: now,
+          ...(dto.appVersion ? { appVersion: dto.appVersion } : {}),
+          ...(dto.capabilityReport
+            ? { capabilityReport: dto.capabilityReport as Prisma.InputJsonValue }
+            : {}),
+        },
+      });
+      return {
+        statusId: null,
+        duplicate: false,
+        skippedUntriggered: true,
+        acknowledgedAt: now.toISOString(),
+      };
+    }
+
     if (dto.clientStatusId) {
       const existing = await this.prisma.deviceStatusRecord.findUnique({
         where: {
@@ -275,7 +354,6 @@ export class SyncService {
       }
       existingSet.add(ev.clientEventId);
       acceptedEventIds.push(ev.clientEventId);
-      // Redact any accidental SMS command secret or DMS1 payload before storage
       const sanitizedDetails = ev.details
         .replace(/DMS1\s+(ACTIVATE|DEACTIVATE)\s+\S+\s+\S+\s+\S+/gi, 'DMS1 $1 [REDACTED]')
         .replace(/(?:DMS|MULIKA)\s+(ACTIVATE|DEACTIVATE)\s+\S+/gi, 'DMS $1 [REDACTED]');
@@ -338,30 +416,22 @@ export class SyncService {
         idempotentReplay: true,
         acceptedPhotoIds: [],
         duplicatePhotoIds: dto.photos.map((p) => p.clientPhotoId),
+        rejectedPhotoIds: [],
         acknowledgedAt: existingBatch.createdAt.toISOString(),
       };
     }
 
-    const incidentIds = Array.from(
+    const clientIncidentIds = Array.from(
       new Set(
         dto.photos
           .map((p) => p.clientIncidentId)
           .filter((v): v is string => Boolean(v)),
       ),
     );
-    const incidentMap = new Map<string, string>();
-    if (incidentIds.length > 0) {
-      const incidents = await this.prisma.recoveryIncident.findMany({
-        where: {
-          deviceId: deviceDbId,
-          clientIncidentId: { in: incidentIds },
-        },
-        select: { id: true, clientIncidentId: true },
-      });
-      for (const inc of incidents) {
-        incidentMap.set(inc.clientIncidentId, inc.id);
-      }
-    }
+    const { incidentMap, activeIncidentId } = await this.resolveTriggeredIncidents(
+      deviceDbId,
+      clientIncidentIds,
+    );
 
     const existing = await this.prisma.recoveryPhoto.findMany({
       where: {
@@ -373,6 +443,7 @@ export class SyncService {
     const existingSet = new Set(existing.map((e) => e.clientPhotoId));
     const acceptedPhotoIds: string[] = [];
     const duplicatePhotoIds: string[] = [];
+    const rejectedPhotoIds: string[] = [];
     const toInsert: Prisma.RecoveryPhotoCreateManyInput[] = [];
 
     for (const item of dto.photos) {
@@ -380,15 +451,23 @@ export class SyncService {
         duplicatePhotoIds.push(item.clientPhotoId);
         continue;
       }
+
+      // STRICT TRIGGERED-ONLY RULE: only save photos tied to a triggered incident
+      const resolvedIncidentId =
+        (item.clientIncidentId ? incidentMap.get(item.clientIncidentId) : null) ??
+        activeIncidentId;
+      if (!resolvedIncidentId) {
+        rejectedPhotoIds.push(item.clientPhotoId);
+        continue;
+      }
+
       existingSet.add(item.clientPhotoId);
       acceptedPhotoIds.push(item.clientPhotoId);
       const cleanedBase64 = item.imageBase64.replace(/^data:image\/[a-z]+;base64,/i, '').trim();
       const approxBytes = Math.floor((cleanedBase64.length * 3) / 4);
       toInsert.push({
         deviceId: deviceDbId,
-        incidentId: item.clientIncidentId
-          ? incidentMap.get(item.clientIncidentId) ?? null
-          : null,
+        incidentId: resolvedIncidentId,
         clientPhotoId: item.clientPhotoId,
         triggerReason: item.triggerReason ?? 'ALERT_ACTIVATED',
         mimeType: item.mimeType ?? 'image/jpeg',
@@ -414,9 +493,14 @@ export class SyncService {
           recordType: 'PHOTOS',
           acceptedCount: acceptedPhotoIds.length,
           duplicateCount: duplicatePhotoIds.length,
-          rejectedCount: 0,
+          rejectedCount: rejectedPhotoIds.length,
           latencyMs: Math.max(1, Date.now() - t0),
-          status: 'ACCEPTED',
+          status:
+            acceptedPhotoIds.length === 0 && rejectedPhotoIds.length > 0
+              ? 'REJECTED'
+              : rejectedPhotoIds.length > 0
+                ? 'PARTIAL'
+                : 'ACCEPTED',
         },
       });
       await tx.device.update({
@@ -430,6 +514,126 @@ export class SyncService {
       idempotentReplay: false,
       acceptedPhotoIds,
       duplicatePhotoIds,
+      rejectedPhotoIds,
+      acknowledgedAt: now.toISOString(),
+    };
+  }
+
+  async ingestRecordingsBatch(deviceDbId: string, dto: SyncRecordingsBatchDto) {
+    const t0 = Date.now();
+    const existingBatch = await this.prisma.synchronizationLog.findUnique({
+      where: {
+        deviceId_batchId: { deviceId: deviceDbId, batchId: dto.batchId },
+      },
+    });
+    if (existingBatch) {
+      return {
+        batchId: dto.batchId,
+        idempotentReplay: true,
+        acceptedRecordingIds: [],
+        duplicateRecordingIds: dto.recordings.map((r) => r.clientRecordingId),
+        rejectedRecordingIds: [],
+        acknowledgedAt: existingBatch.createdAt.toISOString(),
+      };
+    }
+
+    const clientIncidentIds = Array.from(
+      new Set(
+        dto.recordings
+          .map((r) => r.clientIncidentId)
+          .filter((v): v is string => Boolean(v)),
+      ),
+    );
+    const { incidentMap, activeIncidentId } = await this.resolveTriggeredIncidents(
+      deviceDbId,
+      clientIncidentIds,
+    );
+
+    const existing = await this.prisma.recoveryRecording.findMany({
+      where: {
+        deviceId: deviceDbId,
+        clientRecordingId: { in: dto.recordings.map((r) => r.clientRecordingId) },
+      },
+      select: { clientRecordingId: true },
+    });
+    const existingSet = new Set(existing.map((e) => e.clientRecordingId));
+    const acceptedRecordingIds: string[] = [];
+    const duplicateRecordingIds: string[] = [];
+    const rejectedRecordingIds: string[] = [];
+    const toInsert: Prisma.RecoveryRecordingCreateManyInput[] = [];
+
+    for (const item of dto.recordings) {
+      if (existingSet.has(item.clientRecordingId)) {
+        duplicateRecordingIds.push(item.clientRecordingId);
+        continue;
+      }
+
+      // STRICT TRIGGERED-ONLY RULE: only save audio recordings tied to a triggered incident
+      const resolvedIncidentId =
+        (item.clientIncidentId ? incidentMap.get(item.clientIncidentId) : null) ??
+        activeIncidentId;
+      if (!resolvedIncidentId) {
+        rejectedRecordingIds.push(item.clientRecordingId);
+        continue;
+      }
+
+      existingSet.add(item.clientRecordingId);
+      acceptedRecordingIds.push(item.clientRecordingId);
+      const cleanedBase64 = item.audioBase64
+        .replace(/^data:audio\/[a-z0-9.+-]+;base64,/i, '')
+        .trim();
+      const approxBytes = Math.floor((cleanedBase64.length * 3) / 4);
+      toInsert.push({
+        deviceId: deviceDbId,
+        incidentId: resolvedIncidentId,
+        clientRecordingId: item.clientRecordingId,
+        triggerReason: item.triggerReason ?? 'ALERT_ACTIVATED',
+        mimeType: item.mimeType ?? 'audio/mp4',
+        audioBase64: cleanedBase64,
+        durationSeconds: item.durationSeconds ?? 12,
+        byteSize: approxBytes,
+        batteryPercent: item.batteryPercent ?? null,
+        recordedAt: new Date(item.recordedAt),
+      });
+    }
+
+    const now = new Date();
+    await this.prisma.$transaction(async (tx) => {
+      if (toInsert.length > 0) {
+        await tx.recoveryRecording.createMany({
+          data: toInsert,
+          skipDuplicates: true,
+        });
+      }
+      await tx.synchronizationLog.create({
+        data: {
+          deviceId: deviceDbId,
+          batchId: dto.batchId,
+          recordType: 'RECORDINGS',
+          acceptedCount: acceptedRecordingIds.length,
+          duplicateCount: duplicateRecordingIds.length,
+          rejectedCount: rejectedRecordingIds.length,
+          latencyMs: Math.max(1, Date.now() - t0),
+          status:
+            acceptedRecordingIds.length === 0 && rejectedRecordingIds.length > 0
+              ? 'REJECTED'
+              : rejectedRecordingIds.length > 0
+                ? 'PARTIAL'
+                : 'ACCEPTED',
+        },
+      });
+      await tx.device.update({
+        where: { id: deviceDbId },
+        data: { lastSyncAt: now },
+      });
+    });
+
+    return {
+      batchId: dto.batchId,
+      idempotentReplay: false,
+      acceptedRecordingIds,
+      duplicateRecordingIds,
+      rejectedRecordingIds,
       acknowledgedAt: now.toISOString(),
     };
   }

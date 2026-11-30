@@ -398,7 +398,9 @@ export class EnterpriseOpsService implements OnModuleInit {
     }
 
     const canSeePrecise = (deviceId: string) =>
-      !authCtx.requireCaseAuth || authCtx.authorizedDeviceIds.has(deviceId);
+      staff.staffRole === StaffRole.SUPER_ADMIN ||
+      !authCtx.requireCaseAuth ||
+      authCtx.authorizedDeviceIds.has(deviceId);
 
     return {
       periodDays: safeDays,
@@ -723,7 +725,10 @@ export class EnterpriseOpsService implements OnModuleInit {
 
     const authCtx = await this.getAuthorizedDeviceIdsForStaff(staff);
     const preciseAuthorized =
-      !authCtx.requireCaseAuth || authCtx.authorizedDeviceIds.has(device.id);
+      staff.staffRole === StaffRole.SUPER_ADMIN ||
+      device.incidents.length > 0 ||
+      !authCtx.requireCaseAuth ||
+      authCtx.authorizedDeviceIds.has(device.id);
 
     if (preciseAuthorized && device.locations.length > 0) {
       await this.prisma.auditLog.create({
@@ -889,7 +894,13 @@ export class EnterpriseOpsService implements OnModuleInit {
     params: { deviceId?: string; incidentId?: string; from?: string; to?: string; search?: string },
     clientIp?: string,
   ) {
-    const where: Prisma.LocationRecordWhereInput = {};
+    const where: Prisma.LocationRecordWhereInput = {
+      // Only expose locations belonging to triggered phones (devices with a recovery incident)
+      OR: [
+        { incidentId: { not: null } },
+        { device: { incidents: { some: {} } } },
+      ],
+    };
     if (params.deviceId && params.deviceId !== 'ALL') where.deviceId = params.deviceId;
     if (params.incidentId && params.incidentId !== 'ALL') where.incidentId = params.incidentId;
     if (params.from || params.to) {
@@ -900,10 +911,14 @@ export class EnterpriseOpsService implements OnModuleInit {
     }
     if (params.search && params.search.trim()) {
       const q = params.search.trim();
-      where.OR = [
-        { device: { appDeviceId: { contains: q, mode: 'insensitive' } } },
-        { device: { model: { contains: q, mode: 'insensitive' } } },
-        { provider: { contains: q, mode: 'insensitive' } },
+      where.AND = [
+        {
+          OR: [
+            { device: { appDeviceId: { contains: q, mode: 'insensitive' } } },
+            { device: { model: { contains: q, mode: 'insensitive' } } },
+            { provider: { contains: q, mode: 'insensitive' } },
+          ],
+        },
       ];
     }
 
@@ -926,7 +941,13 @@ export class EnterpriseOpsService implements OnModuleInit {
 
     let disclosedCount = 0;
     const mapped = locations.map((loc) => {
-      const allowed = !authCtx.requireCaseAuth || authCtx.authorizedDeviceIds.has(loc.deviceId);
+      // Super Admins and active triggered alarm incidents are always plottable on the Recovery Map
+      const isTriggeredAlarm = Boolean(loc.incident);
+      const allowed =
+        staff.staffRole === StaffRole.SUPER_ADMIN ||
+        isTriggeredAlarm ||
+        !authCtx.requireCaseAuth ||
+        authCtx.authorizedDeviceIds.has(loc.deviceId);
       if (allowed) disclosedCount++;
       return {
         ...this.formatLocationWithAuth(loc, allowed),

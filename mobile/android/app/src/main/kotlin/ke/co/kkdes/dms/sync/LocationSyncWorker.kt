@@ -44,9 +44,22 @@ class LocationSyncWorker(
 
         val stateStore = ProtectionStateStore(applicationContext)
         val pending = stateStore.getPendingLocations()
-
-        // 1. Upload active or closed incident status if present
+        val pendingPhotos = stateStore.getPendingPhotos()
+        val pendingRecordings = stateStore.getPendingRecordings()
         val activeIncidentId = stateStore.getActiveIncidentId()
+
+        // STRICT PRIVACY GUARD: Only sync data from phones that have been triggered (or have queued
+        // evidence from a triggered incident). Never upload telemetry from idle/untriggered phones.
+        if (
+            activeIncidentId.isNullOrBlank() &&
+            pending.isEmpty() &&
+            pendingPhotos.isEmpty() &&
+            pendingRecordings.isEmpty()
+        ) {
+            return Result.success()
+        }
+
+        // 1. Upload active incident status if triggered
         if (!activeIncidentId.isNullOrBlank()) {
             val iso = isoUtc(stateStore.getActiveIncidentStartedMs().takeIf { it > 0 } ?: System.currentTimeMillis())
             val incidentBody = JSONObject().apply {
@@ -56,22 +69,22 @@ class LocationSyncWorker(
                 put("activatedAt", iso)
             }
             postJson("$serverBaseUrl/api/v1/sync/incidents", appDeviceId, keyId, deviceSecret, incidentBody)
-        }
 
-        // 2. Upload battery/connectivity status snapshot
-        val battery = BatteryMonitor(applicationContext).getBatterySnapshot()
-        val conn = ConnectivityMonitor(applicationContext).getConnectivitySnapshot()
-        val statusBody = JSONObject().apply {
-            put("clientStatusId", "st_${UUID.randomUUID().toString().replace("-", "").take(16)}")
-            put("protectionState", stateStore.getProtectionMode().name)
-            put("batteryPercent", battery["percentage"])
-            put("isCharging", battery["isCharging"])
-            put("powerSaveMode", battery["powerSaveMode"])
-            put("connectivityStatus", conn["statusLabel"])
-            put("appVersion", "1.0.0")
-            put("recordedAt", isoUtc(System.currentTimeMillis()))
+            // 2. Upload battery/connectivity status snapshot ONLY while actively triggered
+            val battery = BatteryMonitor(applicationContext).getBatterySnapshot()
+            val conn = ConnectivityMonitor(applicationContext).getConnectivitySnapshot()
+            val statusBody = JSONObject().apply {
+                put("clientStatusId", "st_${UUID.randomUUID().toString().replace("-", "").take(16)}")
+                put("protectionState", stateStore.getProtectionMode().name)
+                put("batteryPercent", battery["percentage"])
+                put("isCharging", battery["isCharging"])
+                put("powerSaveMode", battery["powerSaveMode"])
+                put("connectivityStatus", conn["statusLabel"])
+                put("appVersion", "1.0.2")
+                put("recordedAt", isoUtc(System.currentTimeMillis()))
+            }
+            postJson("$serverBaseUrl/api/v1/sync/status", appDeviceId, keyId, deviceSecret, statusBody)
         }
-        postJson("$serverBaseUrl/api/v1/sync/status", appDeviceId, keyId, deviceSecret, statusBody)
 
         // 3. Batch upload pending locations (up to 50 per batch)
         var needsRetry = false
@@ -99,6 +112,9 @@ class LocationSyncWorker(
                 response.optJSONArray("duplicateRecordIds")?.let { arr ->
                     for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
                 }
+                response.optJSONArray("rejectedRecordIds")?.let { arr ->
+                    for (i in 0 until arr.length()) acknowledged.add(arr.getString(i))
+                }
 
                 if (acknowledged.isNotEmpty()) {
                     stateStore.removeSyncedLocations(acknowledged)
@@ -112,7 +128,6 @@ class LocationSyncWorker(
         }
 
         // 4. Batch upload pending Alert-Mode front-camera recovery photos (up to 3 per batch)
-        val pendingPhotos = stateStore.getPendingPhotos()
         if (pendingPhotos.isNotEmpty()) {
             val photoBatch = pendingPhotos.take(3)
             val photoPayload = JSONObject().apply {
@@ -136,6 +151,9 @@ class LocationSyncWorker(
                 photoRes.optJSONArray("duplicatePhotoIds")?.let { arr ->
                     for (i in 0 until arr.length()) ackPhotos.add(arr.getString(i))
                 }
+                photoRes.optJSONArray("rejectedPhotoIds")?.let { arr ->
+                    for (i in 0 until arr.length()) ackPhotos.add(arr.getString(i))
+                }
                 if (ackPhotos.isNotEmpty()) {
                     stateStore.removeSyncedPhotos(ackPhotos)
                     stateStore.appendSecurityEvent(
@@ -147,8 +165,47 @@ class LocationSyncWorker(
             }
         }
 
+        // 5. Batch upload pending Alert-Mode ambient audio recordings (up to 2 per batch)
+        if (pendingRecordings.isNotEmpty()) {
+            val recBatch = pendingRecordings.take(2)
+            val recPayload = JSONObject().apply {
+                put("batchId", "recbatch_${UUID.randomUUID().toString().replace("-", "").take(16)}")
+                put("recordings", JSONArray(recBatch))
+            }
+            val recRes = postJson(
+                "$serverBaseUrl/api/v1/sync/recordings",
+                appDeviceId,
+                keyId,
+                deviceSecret,
+                recPayload
+            )
+            if (recRes == null) {
+                needsRetry = true
+            } else {
+                val ackRecs = mutableSetOf<String>()
+                recRes.optJSONArray("acceptedRecordingIds")?.let { arr ->
+                    for (i in 0 until arr.length()) ackRecs.add(arr.getString(i))
+                }
+                recRes.optJSONArray("duplicateRecordingIds")?.let { arr ->
+                    for (i in 0 until arr.length()) ackRecs.add(arr.getString(i))
+                }
+                recRes.optJSONArray("rejectedRecordingIds")?.let { arr ->
+                    for (i in 0 until arr.length()) ackRecs.add(arr.getString(i))
+                }
+                if (ackRecs.isNotEmpty()) {
+                    stateStore.removeSyncedRecordings(ackRecs)
+                    stateStore.appendSecurityEvent(
+                        category = "AUDIO_SYNC",
+                        result = "SUCCESS",
+                        details = "Uploaded ${ackRecs.size} Alert Mode ambient audio clip(s) to Recovery Portal."
+                    )
+                }
+            }
+        }
+
         val stillPending = stateStore.getPendingLocations().isNotEmpty() ||
-            stateStore.getPendingPhotos().isNotEmpty()
+            stateStore.getPendingPhotos().isNotEmpty() ||
+            stateStore.getPendingRecordings().isNotEmpty()
         return if (needsRetry || stillPending) Result.retry() else Result.success()
     }
 

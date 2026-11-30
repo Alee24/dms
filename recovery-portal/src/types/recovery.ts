@@ -83,3 +83,17 @@ export interface RecoveryPhoto {
   recordedAt: string;
   uploadedAt: string;
 }
+
+export interface RecoveryRecording {
+  id: string;
+  clientRecordingId: string;
+  incidentId: string | null;
+  triggerReason: string;
+  mimeType: string;
+  audioDataUrl: string;
+  durationSeconds: number;
+  byteSize: number;
+  batteryPercent: number | null;
+  recordedAt: string;
+  uploadedAt: string;
+}

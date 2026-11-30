@@ -134,9 +134,6 @@ export const DashboardModule: React.FC<Props> = ({
               locations={recentLocations}
               heightClass="h-72"
               defaultCenter={[branding.defaultCenterLat, branding.defaultCenterLng]}
-              darkTileUrl={branding.mapTileUrl}
-              lightTileUrl={branding.mapLightTileUrl}
-              attribution={branding.mapAttribution}
             />
           </div>
 

@@ -12,6 +12,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import ke.co.kkdes.dms.monitoring.BatteryMonitor
 import ke.co.kkdes.dms.monitoring.ConnectivityMonitor
+import ke.co.kkdes.dms.state.ProtectionMode
 import ke.co.kkdes.dms.state.ProtectionStateStore
 import org.json.JSONObject
 import java.text.SimpleDateFormat
@@ -122,7 +123,10 @@ class GpsRecoveryEngine(context: Context) {
                 "success" to false,
                 "error" to "No GPS fix available yet. Ensure Location Services are enabled and try outdoors."
             )
-        persistLocationFix(loc)
+        // Only enqueue for cloud upload if the device is actively triggered in Alert Mode
+        if (stateStore.getProtectionMode() == ProtectionMode.LOST_MODE && !stateStore.getActiveIncidentId().isNullOrBlank()) {
+            persistLocationFix(loc)
+        }
         return mapOf(
             "success" to true,
             "latitude" to loc.latitude,
@@ -153,6 +157,11 @@ class GpsRecoveryEngine(context: Context) {
     }
 
     private fun persistLocationFix(location: Location) {
+        // Strict privacy rule: never store or sync GPS coordinates from untriggered/idle devices
+        val incidentId = stateStore.getActiveIncidentId()
+        if (stateStore.getProtectionMode() != ProtectionMode.LOST_MODE || incidentId.isNullOrBlank()) {
+            return
+        }
         val battery = batteryMonitor.getBatterySnapshot()
         val conn = connectivityMonitor.getConnectivitySnapshot()
         val isoFormat = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).apply {
@@ -160,7 +169,7 @@ class GpsRecoveryEngine(context: Context) {
         }
         val record = JSONObject().apply {
             put("clientRecordId", "loc_${UUID.randomUUID().toString().replace("-", "").take(20)}")
-            put("clientIncidentId", stateStore.getActiveIncidentId() ?: JSONObject.NULL)
+            put("clientIncidentId", incidentId)
             put("latitude", location.latitude)
             put("longitude", location.longitude)
             put("accuracyMeters", location.accuracy.toDouble())

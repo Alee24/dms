@@ -28,6 +28,7 @@ import {
   CreateCouponDto,
   GrantTrialDto,
   RejectPaymentDto,
+  TestMpesaStkDto,
   UpdateBillingSettingsDto,
   UpdateLicenseDto,
 } from './admin.dto';
@@ -638,6 +639,34 @@ export class AdminService implements OnModuleInit {
     return this.billingService.testMpesaOAuthConnection();
   }
 
+  async testMpesaStkPush(admin: User, dto: TestMpesaStkDto, clientIp?: string) {
+    const res = await this.billingService.adminTestMpesaStkPush(
+      dto.phoneNumber,
+      dto.amount ?? 1,
+    );
+    await this.prisma.auditLog.create({
+      data: {
+        actorType: ActorType.ADMIN,
+        actorId: admin.id,
+        action: 'ADMIN_TEST_MPESA_STK',
+        outcome: res.ok ? 'STK_SENT' : 'FAILED',
+        clientIp,
+        details: {
+          phoneNumber: dto.phoneNumber,
+          amount: dto.amount ?? 1,
+          environment: res.environment,
+          checkoutRequestId: 'checkoutRequestId' in res ? res.checkoutRequestId : null,
+          message: res.message,
+        },
+      },
+    });
+    return res;
+  }
+
+  async queryTestMpesaStkStatus(checkoutRequestId: string) {
+    return this.billingService.adminQueryMpesaStkStatus(checkoutRequestId);
+  }
+
   async grantLifetimeBulk(
     admin: User,
     dto: BulkGrantLifetimeDto,
@@ -882,6 +911,197 @@ export class AdminService implements OnModuleInit {
         batteryPercent: p.batteryPercent,
         recordedAt: p.recordedAt.toISOString(),
         uploadedAt: p.uploadedAt.toISOString(),
+      })),
+    };
+  }
+
+  async listDeviceRecordings(deviceIdOrAppId: string) {
+    const device = await this.prisma.device.findFirst({
+      where: {
+        OR: [{ id: deviceIdOrAppId }, { appDeviceId: deviceIdOrAppId }],
+      },
+    });
+    if (!device) {
+      throw new NotFoundException('Device not found.');
+    }
+
+    const recordings = await this.prisma.recoveryRecording.findMany({
+      where: { deviceId: device.id },
+      orderBy: { recordedAt: 'desc' },
+      take: 40,
+    });
+
+    return {
+      deviceId: device.id,
+      appDeviceId: device.appDeviceId,
+      recordings: recordings.map((r) => ({
+        id: r.id,
+        clientRecordingId: r.clientRecordingId,
+        incidentId: r.incidentId,
+        triggerReason: r.triggerReason,
+        mimeType: r.mimeType,
+        audioDataUrl: `data:${r.mimeType};base64,${r.audioBase64}`,
+        durationSeconds: r.durationSeconds,
+        byteSize: r.byteSize,
+        batteryPercent: r.batteryPercent,
+        recordedAt: r.recordedAt.toISOString(),
+        uploadedAt: r.uploadedAt.toISOString(),
+      })),
+    };
+  }
+
+  /**
+   * Unified Evidence Hub feed: returns ALL recovery photos, ALL ambient audio recordings,
+   * and ALL triggered alarm GPS locations across all triggered devices.
+   */
+  async listAllEvidence(deviceId?: string, search?: string) {
+    const q = search?.trim();
+    const deviceFilter =
+      deviceId && deviceId !== 'ALL'
+        ? { id: deviceId }
+        : q
+          ? {
+              OR: [
+                { appDeviceId: { contains: q, mode: 'insensitive' as const } },
+                { model: { contains: q, mode: 'insensitive' as const } },
+                { nickname: { contains: q, mode: 'insensitive' as const } },
+              ],
+            }
+          : undefined;
+
+    const deviceInclude = {
+      select: {
+        id: true,
+        appDeviceId: true,
+        nickname: true,
+        manufacturer: true,
+        model: true,
+        accountAssociations: {
+          where: { unlinkedAt: null },
+          take: 1,
+          include: {
+            user: {
+              select: { fullName: true, phoneNumber: true, email: true },
+            },
+          },
+        },
+      },
+    };
+
+    const [photos, recordings, locations, triggeredDevices] = await Promise.all([
+      this.prisma.recoveryPhoto.findMany({
+        where: deviceFilter ? { device: deviceFilter } : {},
+        orderBy: { recordedAt: 'desc' },
+        take: 100,
+        include: {
+          device: deviceInclude,
+          incident: { select: { id: true, clientIncidentId: true, status: true, triggerSource: true } },
+        },
+      }),
+      this.prisma.recoveryRecording.findMany({
+        where: deviceFilter ? { device: deviceFilter } : {},
+        orderBy: { recordedAt: 'desc' },
+        take: 100,
+        include: {
+          device: deviceInclude,
+          incident: { select: { id: true, clientIncidentId: true, status: true, triggerSource: true } },
+        },
+      }),
+      this.prisma.locationRecord.findMany({
+        where: {
+          ...(deviceFilter ? { device: deviceFilter } : {}),
+          OR: [
+            { incidentId: { not: null } },
+            { device: { incidents: { some: {} } } },
+          ],
+        },
+        orderBy: { recordedAt: 'desc' },
+        take: 250,
+        include: {
+          device: deviceInclude,
+          incident: { select: { id: true, clientIncidentId: true, status: true, triggerSource: true, activatedAt: true } },
+        },
+      }),
+      this.prisma.device.findMany({
+        where: {
+          OR: [
+            { incidents: { some: {} } },
+            { photos: { some: {} } },
+            { recordings: { some: {} } },
+          ],
+        },
+        select: {
+          id: true,
+          appDeviceId: true,
+          nickname: true,
+          manufacturer: true,
+          model: true,
+        },
+        orderBy: { lastSyncAt: 'desc' },
+        take: 100,
+      }),
+    ]);
+
+    const mapOwner = (d: {
+      accountAssociations: Array<{ user: { fullName: string; phoneNumber: string | null; email: string } }>;
+    }) => d.accountAssociations[0]?.user ?? null;
+
+    return {
+      summary: {
+        totalPhotos: photos.length,
+        totalRecordings: recordings.length,
+        totalLocations: locations.length,
+        triggeredDevicesCount: triggeredDevices.length,
+      },
+      devices: triggeredDevices,
+      photos: photos.map((p) => ({
+        id: p.id,
+        deviceId: p.deviceId,
+        appDeviceId: p.device.appDeviceId,
+        deviceLabel: `${p.device.manufacturer ?? 'Android'} ${p.device.model ?? ''}`.trim(),
+        owner: mapOwner(p.device),
+        incident: p.incident,
+        clientPhotoId: p.clientPhotoId,
+        triggerReason: p.triggerReason,
+        mimeType: p.mimeType,
+        imageDataUrl: `data:${p.mimeType};base64,${p.imageBase64}`,
+        byteSize: p.byteSize,
+        batteryPercent: p.batteryPercent,
+        recordedAt: p.recordedAt.toISOString(),
+        uploadedAt: p.uploadedAt.toISOString(),
+      })),
+      recordings: recordings.map((r) => ({
+        id: r.id,
+        deviceId: r.deviceId,
+        appDeviceId: r.device.appDeviceId,
+        deviceLabel: `${r.device.manufacturer ?? 'Android'} ${r.device.model ?? ''}`.trim(),
+        owner: mapOwner(r.device),
+        incident: r.incident,
+        clientRecordingId: r.clientRecordingId,
+        triggerReason: r.triggerReason,
+        mimeType: r.mimeType,
+        audioDataUrl: `data:${r.mimeType};base64,${r.audioBase64}`,
+        durationSeconds: r.durationSeconds,
+        byteSize: r.byteSize,
+        batteryPercent: r.batteryPercent,
+        recordedAt: r.recordedAt.toISOString(),
+        uploadedAt: r.uploadedAt.toISOString(),
+      })),
+      locations: locations.map((l) => ({
+        id: l.id,
+        deviceId: l.deviceId,
+        appDeviceId: l.device.appDeviceId,
+        deviceLabel: `${l.device.manufacturer ?? 'Android'} ${l.device.model ?? ''}`.trim(),
+        owner: mapOwner(l.device),
+        incident: l.incident,
+        latitude: l.latitude,
+        longitude: l.longitude,
+        accuracyMeters: l.accuracyMeters,
+        provider: l.provider,
+        batteryPercent: l.batteryPercent,
+        connectivityStatus: l.connectivityStatus,
+        recordedAt: l.recordedAt.toISOString(),
+        uploadedAt: l.uploadedAt.toISOString(),
       })),
     };
   }

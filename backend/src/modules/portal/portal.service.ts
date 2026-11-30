@@ -364,6 +364,30 @@ export class PortalService {
     };
   }
 
+  async getRecordings(deviceDbId: string, limit = 24) {
+    const recordings = await this.prisma.recoveryRecording.findMany({
+      where: { deviceId: deviceDbId },
+      orderBy: { recordedAt: 'desc' },
+      take: limit,
+    });
+
+    return {
+      recordings: recordings.map((r) => ({
+        id: r.id,
+        clientRecordingId: r.clientRecordingId,
+        incidentId: r.incidentId,
+        triggerReason: r.triggerReason,
+        mimeType: r.mimeType,
+        audioDataUrl: `data:${r.mimeType};base64,${r.audioBase64}`,
+        durationSeconds: r.durationSeconds,
+        byteSize: r.byteSize,
+        batteryPercent: r.batteryPercent,
+        recordedAt: r.recordedAt.toISOString(),
+        uploadedAt: r.uploadedAt.toISOString(),
+      })),
+    };
+  }
+
   async getIncidentReport(deviceDbId: string, incidentId: string) {
     const incident = await this.prisma.recoveryIncident.findFirst({
       where: {

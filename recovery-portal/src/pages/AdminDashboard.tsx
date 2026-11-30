@@ -4,10 +4,10 @@ import {
   AlertTriangle,
   BarChart3,
   Bell,
+  Camera,
   ChevronRight,
   CreditCard,
   History,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   Map as MapIcon,
@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { DashboardData, enterpriseApi, StaffUser } from '../api/enterpriseApi';
 import { DashboardModule } from '../components/DashboardModule';
+import { EvidenceHubView } from '../components/EvidenceHubView';
 import {
   MpesaSettingsView,
   ReportsView,
@@ -63,6 +64,7 @@ type SectionKey =
   | 'device-details'
   | 'incidents'
   | 'map'
+  | 'evidence'
   | 'locations'
   | 'security-events'
   | 'sync'
@@ -79,6 +81,7 @@ const SECTION_LABELS: Record<SectionKey, string> = {
   'device-details': 'Device Details',
   incidents: 'Incidents',
   map: 'Recovery Map',
+  evidence: 'Evidence Hub',
   locations: 'Location History',
   'security-events': 'Security Events',
   sync: 'Sync Monitor',
@@ -160,6 +163,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
       badge: dashboard?.kpis.activeIncidents || 0,
     },
     { key: 'map', label: 'Recovery Map', icon: MapIcon },
+    { key: 'evidence', label: 'Evidence Hub', icon: Camera },
     { key: 'locations', label: 'Location History', icon: History },
     { key: 'security-events', label: 'Security Events', icon: ShieldAlert },
     { key: 'sync', label: 'Sync Monitor', icon: Radio },
@@ -197,7 +201,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
           <button
             type="button"
             onClick={() => setMobileMenuOpen(false)}
-            className="rounded-lg p-1.5 text-muted hover:bg-white/5"
+            className="rounded-lg p-1.5 text-muted hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/5 dark:hover:text-white"
           >
             <X className="h-4 w-4" />
           </button>
@@ -222,7 +226,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
               className={`flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-medium transition-colors ${
                 active
                   ? 'bg-primary text-white shadow-sm'
-                  : 'text-muted hover:bg-white/5 hover:text-white'
+                  : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-white'
               }`}
               title={collapsed && !isMobile ? item.label : undefined}
             >
@@ -253,19 +257,19 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
               setSection('devices');
               setMobileMenuOpen(false);
             }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/10 py-2 text-xs font-semibold text-sky-400 hover:bg-sky-500/20"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 py-2 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-sky-400/40 dark:bg-sky-500/10 dark:text-sky-300 dark:hover:bg-sky-500/20"
           >
             <Smartphone className="h-3.5 w-3.5" /> Enroll New Device
           </button>
           <button
             type="button"
             onClick={() => {
-              setSection('access');
+              setSection('evidence');
               setMobileMenuOpen(false);
             }}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-blue-400/40 bg-blue-500/10 py-2 text-xs font-semibold text-blue-300 hover:bg-blue-500/20"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-600/50 dark:bg-slate-800/60 dark:text-slate-200 dark:hover:bg-slate-700/60"
           >
-            <KeyRound className="h-3.5 w-3.5" /> Case Auth / MFA
+            <Camera className="h-3.5 w-3.5" /> Evidence Hub
           </button>
         </div>
       )}
@@ -320,7 +324,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
             <button
               type="button"
               onClick={() => setCollapsed((c) => !c)}
-              className="hidden rounded-lg border border-slate-500/20 p-2 text-muted hover:text-white lg:inline-flex"
+              className="hidden rounded-lg border border-slate-500/20 p-2 text-muted hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/5 dark:hover:text-white lg:inline-flex"
               aria-label="Toggle sidebar"
             >
               {collapsed ? (
@@ -365,7 +369,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                   setShowNotif((v) => !v);
                   setShowProfileMenu(false);
                 }}
-                className="relative rounded-lg border border-slate-500/20 p-2 hover:bg-white/5"
+                className="relative rounded-lg border border-slate-500/20 p-2 hover:bg-slate-100 dark:hover:bg-white/5"
                 aria-label="Notifications"
               >
                 <Bell className="h-4 w-4" />
@@ -384,10 +388,10 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                       setSection('incidents');
                       setShowNotif(false);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg bg-slate-900/40 p-2 hover:bg-white/10"
+                    className="flex w-full items-center justify-between rounded-lg bg-slate-50 p-2 hover:bg-slate-100 dark:bg-slate-900/40 dark:hover:bg-white/10"
                   >
                     <span>Active Lost Mode Incidents</span>
-                    <span className="font-mono font-bold text-red-400">
+                    <span className="font-mono font-bold text-red-600 dark:text-red-400">
                       {dashboard?.kpis.activeIncidents ?? 0}
                     </span>
                   </button>
@@ -397,10 +401,10 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                       setSection('users-billing');
                       setShowNotif(false);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg bg-slate-900/40 p-2 hover:bg-white/10"
+                    className="flex w-full items-center justify-between rounded-lg bg-slate-50 p-2 hover:bg-slate-100 dark:bg-slate-900/40 dark:hover:bg-white/10"
                   >
                     <span>Pending Trial Requests</span>
-                    <span className="font-mono font-bold text-amber-400">
+                    <span className="font-mono font-bold text-amber-600 dark:text-amber-400">
                       {dashboard?.kpis.pendingTrials ?? 0}
                     </span>
                   </button>
@@ -410,10 +414,10 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                       setSection('users-billing');
                       setShowNotif(false);
                     }}
-                    className="flex w-full items-center justify-between rounded-lg bg-slate-900/40 p-2 hover:bg-white/10"
+                    className="flex w-full items-center justify-between rounded-lg bg-slate-50 p-2 hover:bg-slate-100 dark:bg-slate-900/40 dark:hover:bg-white/10"
                   >
                     <span>Pending M-Pesa / Transfers</span>
-                    <span className="font-mono font-bold text-sky-400">
+                    <span className="font-mono font-bold text-blue-600 dark:text-sky-400">
                       {dashboard?.kpis.pendingPayments ?? 0}
                     </span>
                   </button>
@@ -436,7 +440,9 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                   onClick={() => setTheme(m)}
                   title={`Theme: ${m}`}
                   className={`rounded-md p-1.5 ${
-                    theme === m ? 'bg-primary text-white' : 'text-muted hover:text-white'
+                    theme === m
+                      ? 'bg-primary text-white'
+                      : 'text-muted hover:bg-slate-100 hover:text-slate-900 dark:hover:bg-white/10 dark:hover:text-white'
                   }`}
                 >
                   <Icon className="h-3.5 w-3.5" />
@@ -452,7 +458,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                   setShowProfileMenu((v) => !v);
                   setShowNotif(false);
                 }}
-                className="flex items-center gap-2 rounded-xl border border-slate-500/20 px-2.5 py-1.5 text-left hover:bg-white/5"
+                className="flex items-center gap-2 rounded-xl border border-slate-500/20 px-2.5 py-1.5 text-left hover:bg-slate-100 dark:hover:bg-white/5"
               >
                 <span className="flex h-7 w-7 items-center justify-center rounded-full bg-primary text-xs font-bold text-white">
                   {(adminUser.fullName || adminUser.email).slice(0, 1).toUpperCase()}
@@ -468,7 +474,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                 <div className="glass-card absolute right-0 mt-2 w-56 space-y-2 p-3 text-xs shadow-2xl">
                   <div className="border-b border-slate-500/15 pb-2">
                     <p className="truncate font-semibold">{adminUser.email}</p>
-                    <p className="text-[10px] text-sky-400">
+                    <p className="text-[10px] text-blue-600 dark:text-sky-400">
                       Role: {staffRole.replace('_', ' ')} &bull; MFA:{' '}
                       {adminUser.mfaEnabled ? 'On' : 'Off'}
                     </p>
@@ -479,9 +485,9 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                       setSection('access');
                       setShowProfileMenu(false);
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg p-2 hover:bg-white/10"
+                    className="flex w-full items-center gap-2 rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-white/10"
                   >
-                    <Shield className="h-3.5 w-3.5 text-sky-400" /> MFA &amp; Sessions
+                    <Shield className="h-3.5 w-3.5 text-blue-600 dark:text-sky-400" /> MFA &amp; Sessions
                   </button>
                   <button
                     type="button"
@@ -489,7 +495,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
                       void enterpriseApi.logout(token).catch(() => undefined);
                       onSignOut();
                     }}
-                    className="flex w-full items-center gap-2 rounded-lg p-2 text-red-400 hover:bg-red-500/10"
+                    className="flex w-full items-center gap-2 rounded-lg p-2 text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-500/10"
                   >
                     <LogOut className="h-3.5 w-3.5" /> Sign Out
                   </button>
@@ -502,7 +508,7 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
         {/* Main Content Area */}
         <main className="mx-auto w-full max-w-[1440px] flex-1 p-4 lg:p-6">
           {toast && (
-            <div className="mb-4 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-2.5 text-xs font-medium text-emerald-300">
+            <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300">
               {toast}
             </div>
           )}
@@ -555,6 +561,14 @@ export const AdminDashboard: React.FC<Props> = ({ token, adminUser, onSignOut })
               token={token}
               mode="map"
               onOpenDevice={openDevice}
+            />
+          )}
+
+          {section === 'evidence' && (
+            <EvidenceHubView
+              token={token}
+              onOpenDevice={openDevice}
+              onNotify={notify}
             />
           )}
 

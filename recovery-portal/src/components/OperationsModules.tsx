@@ -12,14 +12,16 @@ import {
   KeyRound,
   Lock,
   MapPin,
+  Mic,
   Plus,
   RefreshCw,
   Search,
   Shield,
   Smartphone,
   Wifi,
+  X,
 } from 'lucide-react';
-import { adminApi, RecoveryPhotoItem } from '../api/adminApi';
+import { adminApi, RecoveryPhotoItem, RecoveryRecordingItem } from '../api/adminApi';
 import {
   DeviceRegistryItem,
   enterpriseApi,
@@ -253,7 +255,7 @@ export const DevicesRegistryView: React.FC<{
               <tr
                 key={d.id}
                 onClick={() => onSelectDevice(d.id)}
-                className="cursor-pointer hover:bg-white/5"
+                className="cursor-pointer hover:bg-slate-50 dark:hover:bg-white/5"
               >
                 <td className="p-3">
                   <p className="font-mono font-semibold">{d.appDeviceId}</p>
@@ -270,10 +272,10 @@ export const DevicesRegistryView: React.FC<{
                   <span
                     className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ${
                       d.lastProtectionState === 'LOST_MODE'
-                        ? 'bg-red-500/20 text-red-400'
+                        ? 'border border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/20 dark:text-red-400'
                         : d.lastProtectionState === 'RECOVERED'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-sky-500/20 text-sky-400'
+                          ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-400'
+                          : 'border border-blue-200 bg-blue-50 text-blue-700 dark:border-sky-500/30 dark:bg-sky-500/20 dark:text-sky-400'
                     }`}
                   >
                     {d.lastProtectionState}
@@ -290,7 +292,7 @@ export const DevicesRegistryView: React.FC<{
                       e.stopPropagation();
                       onSelectDevice(d.id);
                     }}
-                    className="rounded-lg border border-sky-400/40 px-2.5 py-1 text-[11px] font-medium text-sky-400 hover:bg-sky-400/10"
+                    className="rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 dark:border-sky-400/40 dark:bg-sky-400/10 dark:text-sky-300 dark:hover:bg-sky-400/20"
                   >
                     Inspect
                   </button>
@@ -493,6 +495,8 @@ export const DeviceDetailsView: React.FC<{
 }> = ({ token, deviceId, isSuperAdmin, onBack, onNotify }) => {
   const [data, setData] = useState<Record<string, unknown> | null>(null);
   const [photos, setPhotos] = useState<RecoveryPhotoItem[]>([]);
+  const [recordings, setRecordings] = useState<RecoveryRecordingItem[]>([]);
+  const [selectedPhoto, setSelectedPhoto] = useState<RecoveryPhotoItem | null>(null);
   const [loading, setLoading] = useState(true);
   const [caseRef, setCaseRef] = useState('');
   const [justification, setJustification] = useState('');
@@ -500,12 +504,16 @@ export const DeviceDetailsView: React.FC<{
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [res, phRes] = await Promise.all([
+      const [res, phRes, recRes] = await Promise.all([
         enterpriseApi.getDeviceDetails(token, deviceId),
         adminApi.listDevicePhotos(token, deviceId).catch(() => ({ photos: [] as RecoveryPhotoItem[] })),
+        adminApi
+          .listDeviceRecordings(token, deviceId)
+          .catch(() => ({ recordings: [] as RecoveryRecordingItem[] })),
       ]);
       setData(res);
       setPhotos(phRes.photos);
+      setRecordings(recRes.recordings);
     } finally {
       setLoading(false);
     }
@@ -715,40 +723,131 @@ export const DeviceDetailsView: React.FC<{
         </div>
       </div>
 
-      {/* Captured Alert Mode Front-Camera Photos */}
-      <div className="glass-card p-4 text-xs">
-        <div className="mb-3 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-sm font-semibold">
-            <Camera className="h-4 w-4 text-sky-400" />
-            Alert Mode Front-Camera Recovery Photos ({photos.length})
-          </h2>
-          <span className="text-[11px] text-muted">Captured only during active Alert Mode</span>
-        </div>
-        {photos.length === 0 ? (
-          <p className="text-muted">No recovery photos uploaded for this device yet.</p>
-        ) : (
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-            {photos.map((p) => (
-              <div
-                key={p.id}
-                className="overflow-hidden rounded-xl border border-slate-500/20 bg-slate-900/40"
-              >
-                <img
-                  src={p.imageDataUrl}
-                  alt={p.triggerReason}
-                  className="h-28 w-full object-cover"
-                />
-                <div className="p-2 text-[10px]">
-                  <p className="truncate font-semibold text-sky-400">
-                    {p.triggerReason.replace(/_/g, ' ')}
-                  </p>
-                  <p className="text-muted">{new Date(p.recordedAt).toLocaleString()}</p>
-                </div>
-              </div>
-            ))}
+      {/* Captured Alert Mode Front-Camera Photos & Ambient Audio Recordings */}
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+        <div className="glass-card p-4 text-xs">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <Camera className="h-4 w-4 text-blue-600 dark:text-sky-400" />
+              Alert Mode Photos ({photos.length})
+            </h2>
+            <span className="text-[11px] text-muted">Triggered phones only</span>
           </div>
-        )}
+          {photos.length === 0 ? (
+            <p className="py-4 text-muted">No recovery photos uploaded for this device yet.</p>
+          ) : (
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              {photos.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedPhoto(p)}
+                  className="group overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left transition hover:border-blue-400 dark:border-slate-700/60 dark:bg-slate-900/50 dark:hover:border-sky-400"
+                >
+                  <img
+                    src={p.imageDataUrl}
+                    alt={p.triggerReason}
+                    className="h-28 w-full object-cover transition group-hover:scale-105"
+                  />
+                  <div className="p-2 text-[10px]">
+                    <p className="truncate font-semibold text-blue-700 dark:text-sky-400">
+                      {p.triggerReason.replace(/_/g, ' ')}
+                    </p>
+                    <p className="text-muted">{new Date(p.recordedAt).toLocaleString()}</p>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        <div className="glass-card p-4 text-xs">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <Mic className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+              Alert Mode Audio Recordings ({recordings.length})
+            </h2>
+            <span className="text-[11px] text-muted">Triggered phones only</span>
+          </div>
+          {recordings.length === 0 ? (
+            <p className="py-4 text-muted">No ambient audio clips uploaded for this device yet.</p>
+          ) : (
+            <div className="max-h-72 space-y-2.5 overflow-y-auto pr-1">
+              {recordings.map((rec) => (
+                <div
+                  key={rec.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-700/60 dark:bg-slate-900/50"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-rose-700 dark:text-rose-400">
+                        {rec.triggerReason.replace(/_/g, ' ')}
+                        {rec.durationSeconds ? ` (${rec.durationSeconds}s)` : ''}
+                      </p>
+                      <p className="text-[10px] text-muted">
+                        {new Date(rec.recordedAt).toLocaleString()} &bull;{' '}
+                        {Math.max(1, Math.round(rec.byteSize / 1024))} KB
+                      </p>
+                    </div>
+                    <a
+                      href={rec.audioDataUrl}
+                      download={`mulika-audio-${rec.clientRecordingId}.m4a`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                    >
+                      <Download className="h-3 w-3" /> Save
+                    </a>
+                  </div>
+                  <audio controls preload="metadata" src={rec.audioDataUrl} className="h-9 w-full" />
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
+
+      {selectedPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 backdrop-blur-sm"
+          onClick={() => setSelectedPhoto(null)}
+        >
+          <div
+            className="glass-card max-w-lg overflow-hidden p-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between text-xs">
+              <div>
+                <p className="font-semibold text-blue-700 dark:text-sky-400">
+                  {selectedPhoto.triggerReason.replace(/_/g, ' ')}
+                </p>
+                <p className="text-muted">
+                  Captured: {new Date(selectedPhoto.recordedAt).toLocaleString()}
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={selectedPhoto.imageDataUrl}
+                  download={`mulika-photo-${selectedPhoto.clientPhotoId}.jpg`}
+                  className="inline-flex items-center gap-1 rounded-lg bg-primary px-2.5 py-1.5 text-[11px] font-semibold text-white"
+                >
+                  <Download className="h-3.5 w-3.5" /> Download
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setSelectedPhoto(null)}
+                  className="rounded-lg border border-slate-500/25 p-1.5 hover:bg-slate-100 dark:hover:bg-white/10"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+            <img
+              src={selectedPhoto.imageDataUrl}
+              alt="Alert Mode recovery photo"
+              className="max-h-[70vh] w-full rounded-lg object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -833,7 +932,7 @@ export const IncidentsView: React.FC<{
           </thead>
           <tbody className="divide-y divide-slate-500/15">
             {incidents.map((inc) => (
-              <tr key={inc.id} className="hover:bg-white/5">
+              <tr key={inc.id} className="hover:bg-slate-50 dark:hover:bg-white/5">
                 <td className="p-3">
                   <p className="font-mono font-semibold">{inc.clientIncidentId}</p>
                   <p className="text-[11px] text-muted">{inc.triggerSource}</p>
@@ -842,7 +941,7 @@ export const IncidentsView: React.FC<{
                   <button
                     type="button"
                     onClick={() => onOpenDevice(inc.device.id)}
-                    className="font-mono text-sky-400 hover:underline"
+                    className="font-mono text-blue-700 hover:underline dark:text-sky-400"
                   >
                     {inc.device.appDeviceId}
                   </button>
@@ -854,10 +953,10 @@ export const IncidentsView: React.FC<{
                   <span
                     className={`inline-flex rounded-md px-2 py-0.5 text-[10px] font-semibold ${
                       inc.status === 'ACTIVE'
-                        ? 'bg-red-500/20 text-red-400'
+                        ? 'border border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/20 dark:text-red-400'
                         : inc.status === 'RECOVERED'
-                          ? 'bg-emerald-500/20 text-emerald-400'
-                          : 'bg-slate-500/20 text-slate-300'
+                          ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-400'
+                          : 'border border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-600/40 dark:bg-slate-500/20 dark:text-slate-300'
                     }`}
                   >
                     {inc.status}
@@ -875,7 +974,7 @@ export const IncidentsView: React.FC<{
                     <button
                       type="button"
                       onClick={() => onOpenDevice(inc.device.id)}
-                      className="rounded-lg border border-sky-400/40 px-2.5 py-1 text-[11px] text-sky-400"
+                      className="rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-[11px] font-medium text-blue-700 hover:bg-blue-100 dark:border-sky-400/40 dark:bg-sky-400/10 dark:text-sky-300"
                     >
                       Inspect
                     </button>
@@ -883,7 +982,7 @@ export const IncidentsView: React.FC<{
                       <button
                         type="button"
                         onClick={() => void handleCloseCase(inc)}
-                        className="rounded-lg border border-slate-500/30 px-2.5 py-1 text-[11px] hover:bg-white/5"
+                        className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] hover:bg-slate-100 dark:border-slate-500/30 dark:hover:bg-white/5"
                       >
                         Close Case
                       </button>
@@ -1154,19 +1253,19 @@ export const SecurityEventsAndSyncView: React.FC<{
             </div>
             <div className="glass-card p-4 text-xs">
               <p className="text-muted">Accepted Records</p>
-              <p className="mt-1 text-2xl font-bold text-emerald-400">
+              <p className="mt-1 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
                 {syncData.summary.acceptedRecords}
               </p>
             </div>
             <div className="glass-card p-4 text-xs">
               <p className="text-muted">Duplicates Ignored</p>
-              <p className="mt-1 text-2xl font-bold text-sky-400">
+              <p className="mt-1 text-2xl font-bold text-blue-600 dark:text-sky-400">
                 {syncData.summary.duplicateRecords}
               </p>
             </div>
             <div className="glass-card p-4 text-xs">
               <p className="text-muted">Failed Batches</p>
-              <p className="mt-1 text-2xl font-bold text-red-400">
+              <p className="mt-1 text-2xl font-bold text-red-600 dark:text-red-400">
                 {syncData.summary.failedBatches}
               </p>
             </div>
@@ -1202,10 +1301,12 @@ export const SecurityEventsAndSyncView: React.FC<{
                     <td className="p-3 font-mono">{l.latencyMs ?? 0} ms</td>
                     <td className="p-3">
                       <span
-                        className={`inline-flex items-center gap-1 rounded px-2 py-0.5 text-[10px] font-semibold ${
+                        className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ${
                           l.status === 'ACCEPTED'
-                            ? 'bg-emerald-500/20 text-emerald-400'
-                            : 'bg-red-500/20 text-red-400'
+                            ? 'border border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/20 dark:text-emerald-400'
+                            : l.status === 'IGNORED_UNTRIGGERED'
+                              ? 'border border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/20 dark:text-amber-300'
+                              : 'border border-red-200 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/20 dark:text-red-400'
                         }`}
                       >
                         {l.status === 'ACCEPTED' ? (
@@ -1213,7 +1314,7 @@ export const SecurityEventsAndSyncView: React.FC<{
                         ) : (
                           <Shield className="h-3 w-3" />
                         )}
-                        {l.status}
+                        {l.status.replace(/_/g, ' ')}
                       </span>
                     </td>
                   </tr>

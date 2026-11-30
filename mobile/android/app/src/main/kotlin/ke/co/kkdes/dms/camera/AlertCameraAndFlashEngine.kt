@@ -23,6 +23,7 @@ import android.os.Looper
 import android.util.Base64
 import androidx.core.content.ContextCompat
 import ke.co.kkdes.dms.monitoring.BatteryMonitor
+import ke.co.kkdes.dms.state.ProtectionMode
 import ke.co.kkdes.dms.state.ProtectionStateStore
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
@@ -139,6 +140,8 @@ class AlertCameraAndFlashEngine(context: Context) {
     fun captureFrontPhoto(reason: String, onSaved: (() -> Unit)? = null) {
         if (onSaved != null) onPhotoSavedCallback = onSaved
         if (!stateStore.isUserUnlocked()) return
+        if (stateStore.getProtectionMode() != ProtectionMode.LOST_MODE) return
+        if (stateStore.getActiveIncidentId().isNullOrBlank()) return
         if (capturesInSession >= MAX_CAPTURES_PER_SESSION) return
 
         val now = System.currentTimeMillis()

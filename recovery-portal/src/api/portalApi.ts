@@ -4,6 +4,7 @@ import {
   LocationPoint,
   PortalSession,
   RecoveryPhoto,
+  RecoveryRecording,
 } from '../types/recovery';
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? '';
@@ -78,6 +79,10 @@ export const portalApi = {
 
   getPhotos(token: string, limit = 24): Promise<{ photos: RecoveryPhoto[] }> {
     return request(`/api/v1/portal/photos?limit=${limit}`, { method: 'GET' }, token);
+  },
+
+  getRecordings(token: string, limit = 24): Promise<{ recordings: RecoveryRecording[] }> {
+    return request(`/api/v1/portal/recordings?limit=${limit}`, { method: 'GET' }, token);
   },
 
   async downloadIncidentReport(

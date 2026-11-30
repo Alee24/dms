@@ -24,6 +24,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
@@ -136,7 +137,7 @@
             android:name=".service.LostModeForegroundService"
             android:exported="false"
             android:directBootAware="true"
-            android:foregroundServiceType="location|mediaPlayback|camera" />
+            android:foregroundServiceType="location|mediaPlayback|camera|microphone" />
 
         <!-- Official Notification Listener Service for commands in WhatsApp, Email, SMS & messaging notifications -->
         <service

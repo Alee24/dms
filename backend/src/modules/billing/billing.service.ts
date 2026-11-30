@@ -215,6 +215,210 @@ export class BillingService {
     }
   }
 
+  /**
+   * Sends a real live Safaricom Daraja STK Push prompt (default KES 1) so the Super Admin
+   * can verify end-to-end that credentials, Shortcode, PartyB, Passkey, and Callback URL
+   * actually deliver an M-Pesa PIN prompt to a real Kenyan phone number.
+   */
+  async adminTestMpesaStkPush(phoneNumber: string, amountKes = 1) {
+    const eff = await this.getEffectiveMpesaConfig();
+    if (!eff.configured) {
+      return {
+        ok: false,
+        environment: eff.env,
+        message:
+          'Incomplete M-Pesa configuration. Please save Consumer Key, Consumer Secret, Business Shortcode, and Online Passkey first.',
+      };
+    }
+
+    const msisdn = formatKenyaMsisdn(phoneNumber);
+    const amount = Math.max(1, Math.min(10000, Math.round(amountKes || 1)));
+
+    try {
+      const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
+      const tokenRes = await fetch(
+        `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+        { headers: { Authorization: `Basic ${authBasic}` } },
+      );
+      if (!tokenRes.ok) {
+        const bodyText = await tokenRes.text();
+        return {
+          ok: false,
+          environment: eff.env,
+          stage: 'OAUTH',
+          message: `OAuth failed (HTTP ${tokenRes.status}): ${bodyText.slice(0, 220)}`,
+        };
+      }
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        return {
+          ok: false,
+          environment: eff.env,
+          stage: 'OAUTH',
+          message: 'Safaricom OAuth returned no access_token.',
+        };
+      }
+
+      const timestamp = mpesaTimestamp();
+      const password = Buffer.from(`${eff.shortcode}${eff.passkey}${timestamp}`).toString('base64');
+
+      const stkBody = {
+        BusinessShortCode: eff.shortcode,
+        Password: password,
+        Timestamp: timestamp,
+        TransactionType: eff.transactionType,
+        Amount: amount,
+        PartyA: msisdn,
+        PartyB: eff.partyB,
+        PhoneNumber: msisdn,
+        CallBackURL: eff.callbackUrl,
+        AccountReference: (eff.cfg.mpesaAccountName || 'MULIKA').slice(0, 12),
+        TransactionDesc: 'DMS Mulika API Test',
+      };
+
+      const stkRes = await fetch(`${eff.baseUrl}/mpesa/stkpush/v1/processrequest`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenJson.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(stkBody),
+      });
+
+      const rawText = await stkRes.text();
+      let stkData: {
+        MerchantRequestID?: string;
+        CheckoutRequestID?: string;
+        ResponseCode?: string;
+        ResponseDescription?: string;
+        CustomerMessage?: string;
+        errorCode?: string;
+        errorMessage?: string;
+      } = {};
+      try {
+        stkData = JSON.parse(rawText);
+      } catch {
+        stkData = { errorMessage: rawText.slice(0, 220) };
+      }
+
+      if (!stkRes.ok || stkData.ResponseCode !== '0' || !stkData.CheckoutRequestID) {
+        return {
+          ok: false,
+          environment: eff.env,
+          stage: 'STK_PUSH',
+          shortcode: eff.shortcode,
+          partyB: eff.partyB,
+          transactionType: eff.transactionType,
+          errorCode: stkData.errorCode ?? stkData.ResponseCode ?? String(stkRes.status),
+          message:
+            stkData.errorMessage ||
+            stkData.ResponseDescription ||
+            `Safaricom rejected STK Push (HTTP ${stkRes.status}). Check Shortcode, Party B, Transaction Type, and Passkey.`,
+        };
+      }
+
+      return {
+        ok: true,
+        environment: eff.env,
+        stage: 'STK_SENT',
+        phoneNumber: `+${msisdn}`,
+        amount,
+        shortcode: eff.shortcode,
+        partyB: eff.partyB,
+        transactionType: eff.transactionType,
+        checkoutRequestId: stkData.CheckoutRequestID,
+        merchantRequestId: stkData.MerchantRequestID,
+        customerMessage: stkData.CustomerMessage,
+        message: `Test M-Pesa prompt for KES ${amount} sent to +${msisdn}! Check your phone now and enter your PIN (or cancel) to verify end-to-end delivery.`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        environment: eff.env,
+        stage: 'NETWORK',
+        message: `Network error calling Safaricom STK Push: ${(err as Error).message}`,
+      };
+    }
+  }
+
+  /**
+   * Queries live Safaricom Daraja STK Push status for an admin test prompt.
+   */
+  async adminQueryMpesaStkStatus(checkoutRequestId: string) {
+    const eff = await this.getEffectiveMpesaConfig();
+    if (!eff.configured) {
+      return { ok: false, status: 'ERROR', message: 'M-Pesa API is not configured.' };
+    }
+    try {
+      const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
+      const tokenRes = await fetch(
+        `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
+        { headers: { Authorization: `Basic ${authBasic}` } },
+      );
+      if (!tokenRes.ok) {
+        return { ok: false, status: 'ERROR', message: `OAuth failed (HTTP ${tokenRes.status}).` };
+      }
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) {
+        return { ok: false, status: 'ERROR', message: 'Missing OAuth access token.' };
+      }
+
+      const timestamp = mpesaTimestamp();
+      const password = Buffer.from(`${eff.shortcode}${eff.passkey}${timestamp}`).toString('base64');
+      const qRes = await fetch(`${eff.baseUrl}/mpesa/stkpushquery/v1/query`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenJson.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          BusinessShortCode: eff.shortcode,
+          Password: password,
+          Timestamp: timestamp,
+          CheckoutRequestID: checkoutRequestId.trim(),
+        }),
+      });
+      const qData = (await qRes.json()) as {
+        ResultCode?: string | number;
+        ResultDesc?: string;
+        ResponseCode?: string;
+        errorMessage?: string;
+      };
+      const rc = qData.ResultCode !== undefined ? String(qData.ResultCode) : '';
+      if (rc === '0') {
+        return {
+          ok: true,
+          status: 'COMPLETED',
+          resultCode: rc,
+          message: qData.ResultDesc || 'Payment confirmed by Safaricom! Users can pay seamlessly.',
+        };
+      }
+      if (!rc || rc === '4999') {
+        return {
+          ok: true,
+          status: 'PENDING',
+          resultCode: rc || 'PENDING',
+          message: qData.ResultDesc || 'Still waiting for PIN entry on the handset...',
+        };
+      }
+      return {
+        ok: false,
+        status: 'FAILED',
+        resultCode: rc,
+        message:
+          qData.ResultDesc ||
+          qData.errorMessage ||
+          `Safaricom returned ResultCode ${rc}.`,
+      };
+    } catch (err) {
+      return {
+        ok: false,
+        status: 'ERROR',
+        message: `Query error: ${(err as Error).message}`,
+      };
+    }
+  }
+
   async getPublicBillingConfig() {
     const eff = await this.getEffectiveMpesaConfig();
     const { cfg } = eff;

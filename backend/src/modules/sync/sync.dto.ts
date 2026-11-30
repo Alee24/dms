@@ -246,3 +246,54 @@ export class SyncPhotosBatchDto {
   @Type(() => RecoveryPhotoItemDto)
   photos!: RecoveryPhotoItemDto[];
 }
+
+export class RecoveryRecordingItemDto {
+  @IsString()
+  @Length(6, 64)
+  clientRecordingId!: string;
+
+  @IsOptional()
+  @IsString()
+  @Length(4, 64)
+  clientIncidentId?: string;
+
+  @IsOptional()
+  @IsIn(['ALERT_ACTIVATED', 'MOVEMENT_DETECTED', 'SCREEN_INTERACTION', 'PERIODIC_ALERT'])
+  triggerReason?: 'ALERT_ACTIVATED' | 'MOVEMENT_DETECTED' | 'SCREEN_INTERACTION' | 'PERIODIC_ALERT';
+
+  @IsOptional()
+  @IsIn(['audio/mp4', 'audio/aac', 'audio/mpeg', 'audio/webm', 'audio/3gpp'])
+  mimeType?: 'audio/mp4' | 'audio/aac' | 'audio/mpeg' | 'audio/webm' | 'audio/3gpp';
+
+  @IsString()
+  @Length(100, 1_500_000)
+  audioBase64!: string;
+
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(120)
+  durationSeconds?: number;
+
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  @Max(100)
+  batteryPercent?: number;
+
+  @IsDateString()
+  recordedAt!: string;
+}
+
+export class SyncRecordingsBatchDto {
+  @IsString()
+  @Length(6, 64)
+  batchId!: string;
+
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(5)
+  @ValidateNested({ each: true })
+  @Type(() => RecoveryRecordingItemDto)
+  recordings!: RecoveryRecordingItemDto[];
+}

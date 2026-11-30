@@ -4,25 +4,25 @@
 
 :root {
   --bg-page: #f8fafc;
-  --bg-panel: rgba(255, 255, 255, 0.94);
+  --bg-panel: rgba(255, 255, 255, 0.96);
   --bg-panel-solid: #ffffff;
   --bg-subtle: #f1f5f9;
-  --bg-sidebar: rgba(255, 255, 255, 0.94);
+  --bg-sidebar: rgba(255, 255, 255, 0.96);
   --bg-input: #f8fafc;
-  --border-subtle: rgba(15, 23, 42, 0.10);
-  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.05), 0 8px 24px -12px rgba(15, 23, 42, 0.08);
+  --border-subtle: rgba(15, 23, 42, 0.11);
+  --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 6px 20px -10px rgba(15, 23, 42, 0.08);
   --text-primary: #0f172a;
   --text-secondary: #475569;
 }
 
 .dark {
   --bg-page: #071426;
-  --bg-panel: rgba(16, 36, 61, 0.72);
+  --bg-panel: rgba(16, 36, 61, 0.78);
   --bg-panel-solid: #10243d;
-  --bg-subtle: rgba(15, 23, 42, 0.45);
-  --bg-sidebar: rgba(7, 20, 38, 0.92);
+  --bg-subtle: rgba(15, 23, 42, 0.48);
+  --bg-sidebar: rgba(7, 20, 38, 0.94);
   --bg-input: rgba(7, 20, 38, 0.78);
-  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-subtle: rgba(148, 163, 184, 0.18);
   --shadow-card: 0 10px 30px -15px rgba(0, 0, 0, 0.45);
   --text-primary: #f8fafc;
   --text-secondary: #94a3b8;
@@ -45,8 +45,8 @@
 
   body {
     background-image:
-      radial-gradient(circle at 12% 6%, rgba(37, 99, 235, 0.07), transparent 40%),
-      radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.06), transparent 38%);
+      radial-gradient(circle at 12% 6%, rgba(37, 99, 235, 0.06), transparent 40%),
+      radial-gradient(circle at 88% 18%, rgba(14, 165, 233, 0.05), transparent 38%);
     background-attachment: fixed;
   }
 
@@ -58,54 +58,98 @@
   }
 }
 
-.glass-card {
-  background: var(--bg-panel);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-card);
-  border-radius: 14px;
-}
+@layer components {
+  .glass-card {
+    background: var(--bg-panel);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid var(--border-subtle);
+    box-shadow: var(--shadow-card);
+    border-radius: 14px;
+  }
 
-.surface-subtle {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-subtle);
-}
+  .surface-subtle {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+  }
 
-.glass-sidebar {
-  background: var(--bg-sidebar);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-right: 1px solid var(--border-subtle);
-}
+  .glass-sidebar {
+    background: var(--bg-sidebar);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-right: 1px solid var(--border-subtle);
+  }
 
-.glass-topbar {
-  background: var(--bg-sidebar);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  border-bottom: 1px solid var(--border-subtle);
-}
+  .glass-topbar {
+    background: var(--bg-sidebar);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border-bottom: 1px solid var(--border-subtle);
+  }
 
-.field-input {
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  border-radius: 10px;
-  padding: 0.55rem 0.85rem;
-  font-size: 0.875rem;
-  outline: none;
-  transition: border-color 150ms ease;
-}
+  .field-input {
+    background: var(--bg-input);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-primary);
+    border-radius: 10px;
+    padding: 0.55rem 0.85rem;
+    font-size: 0.875rem;
+    outline: none;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
 
-.field-input:focus {
-  border-color: #38bdf8;
-}
+  .field-input:focus {
+    border-color: #2563eb;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
+  }
 
-.text-muted {
-  color: var(--text-secondary);
+  .text-muted {
+    color: var(--text-secondary);
+  }
 }
 
 .leaflet-container {
   font-family: Inter, Roboto, sans-serif;
   z-index: 10;
+}
+
+@keyframes alarmPulseRing {
+  0% {
+    transform: scale(0.75);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(2.1);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(2.2);
+    opacity: 0;
+  }
+}
+
+.alarm-beacon-wrap {
+  position: relative;
+  width: 24px;
+  height: 24px;
+}
+
+.alarm-beacon-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: rgba(239, 68, 68, 0.55);
+  animation: alarmPulseRing 1.7s cubic-bezier(0.215, 0.61, 0.355, 1) infinite;
+}
+
+.alarm-beacon-core {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #ef4444;
+  border: 2.5px solid #ffffff;
+  box-shadow: 0 2px 8px rgba(239, 68, 68, 0.65);
 }

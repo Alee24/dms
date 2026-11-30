@@ -9,6 +9,7 @@ import {
   SyncIncidentDto,
   SyncLocationsBatchDto,
   SyncPhotosBatchDto,
+  SyncRecordingsBatchDto,
   SyncSecurityEventsBatchDto,
   SyncStatusDto,
 } from './sync.dto';
@@ -78,5 +79,18 @@ export class SyncController {
     @Req() req: AuthenticatedDeviceRequest,
   ) {
     return this.syncService.ingestPhotosBatch(req.authenticatedDevice.id, dto);
+  }
+
+  @Post('recordings')
+  @RateLimit(20, 60_000)
+  @ApiOperation({
+    summary:
+      'Idempotent batch upload of ambient audio recordings captured exclusively from triggered phones in active Alert Mode',
+  })
+  syncRecordings(
+    @Body() dto: SyncRecordingsBatchDto,
+    @Req() req: AuthenticatedDeviceRequest,
+  ) {
+    return this.syncService.ingestRecordingsBatch(req.authenticatedDevice.id, dto);
   }
 }

@@ -224,3 +224,16 @@ export class CreateCouponDto {
   @MaxLength(300)
   note?: string;
 }
+
+export class TestMpesaStkDto {
+  @IsString()
+  @MinLength(9)
+  @MaxLength(20)
+  phoneNumber!: string;
+
+  @IsOptional()
+  @IsNumber()
+  @Min(1)
+  @Max(10000)
+  amount?: number;
+}

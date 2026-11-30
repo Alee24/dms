@@ -4,9 +4,11 @@ import {
   Camera,
   Clock,
   Copy,
+  Download,
   ExternalLink,
   LogOut,
   MapPin,
+  Mic,
   RefreshCw,
   ShieldCheck,
   Smartphone,
@@ -21,6 +23,7 @@ import {
   LocationPoint,
   PortalSession,
   RecoveryPhoto,
+  RecoveryRecording,
 } from '../types/recovery';
 
 interface Props {
@@ -38,6 +41,7 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
   const [locations, setLocations] = useState<LocationPoint[]>([]);
   const [incidents, setIncidents] = useState<IncidentSummary[]>([]);
   const [photos, setPhotos] = useState<RecoveryPhoto[]>([]);
+  const [recordings, setRecordings] = useState<RecoveryRecording[]>([]);
   const [selectedPhoto, setSelectedPhoto] = useState<RecoveryPhoto | null>(null);
   const [loading, setLoading] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -47,16 +51,20 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
   const load = async () => {
     setLoading(true);
     try {
-      const [sum, locs, incs, phs] = await Promise.all([
+      const [sum, locs, incs, phs, recs] = await Promise.all([
         portalApi.getDeviceOverview(session.sessionToken),
         portalApi.getLocations(session.sessionToken, { limit: 200 }),
         portalApi.getIncidents(session.sessionToken),
         portalApi.getPhotos(session.sessionToken, 24).catch(() => ({ photos: [] as RecoveryPhoto[] })),
+        portalApi
+          .getRecordings(session.sessionToken, 24)
+          .catch(() => ({ recordings: [] as RecoveryRecording[] })),
       ]);
       setSummary(sum);
       setLocations(locs.records);
       setIncidents(incs.incidents);
       setPhotos(phs.photos);
+      setRecordings(recs.recordings);
     } finally {
       setLoading(false);
     }
@@ -288,7 +296,7 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
                   key={photo.id}
                   type="button"
                   onClick={() => setSelectedPhoto(photo)}
-                  className="group overflow-hidden rounded-xl border border-slate-500/20 bg-slate-900/40 text-left transition hover:border-sky-400/60"
+                  className="group overflow-hidden rounded-xl border border-slate-200 bg-slate-50 text-left transition hover:border-blue-400 dark:border-slate-700/60 dark:bg-slate-900/40 dark:hover:border-sky-400/60"
                 >
                   <img
                     src={photo.imageDataUrl}
@@ -296,7 +304,7 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
                     className="h-32 w-full object-cover transition group-hover:scale-105"
                   />
                   <div className="p-2 text-[10px]">
-                    <p className="truncate font-semibold text-sky-400">
+                    <p className="truncate font-semibold text-blue-700 dark:text-sky-400">
                       {photo.triggerReason.replace(/_/g, ' ')}
                     </p>
                     <p className="text-muted">
@@ -304,6 +312,54 @@ export const PortalDashboard: React.FC<Props> = ({ session, onSignOut }) => {
                     </p>
                   </div>
                 </button>
+              ))}
+            </div>
+          )}
+        </section>
+
+        {/* Alert Mode Ambient Audio Recordings */}
+        <section className="glass-card p-4">
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
+              <Mic className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+              Alert Mode Ambient Audio Recordings ({recordings.length})
+            </h2>
+            <span className="text-[11px] text-muted">
+              Captured only while Alert Mode is active on your triggered phone
+            </span>
+          </div>
+          {recordings.length === 0 ? (
+            <p className="py-6 text-center text-xs text-muted">
+              No Alert Mode audio recordings uploaded yet.
+            </p>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {recordings.map((rec) => (
+                <div
+                  key={rec.id}
+                  className="rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs dark:border-slate-700/60 dark:bg-slate-900/40"
+                >
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <div>
+                      <p className="font-semibold text-rose-700 dark:text-rose-400">
+                        {rec.triggerReason.replace(/_/g, ' ')}
+                        {rec.durationSeconds ? ` (${rec.durationSeconds}s)` : ''}
+                      </p>
+                      <p className="text-[10px] text-muted">
+                        {new Date(rec.recordedAt).toLocaleString()} &bull;{' '}
+                        {Math.max(1, Math.round(rec.byteSize / 1024))} KB
+                      </p>
+                    </div>
+                    <a
+                      href={rec.audioDataUrl}
+                      download={`mulika-audio-${rec.clientRecordingId}.m4a`}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200"
+                    >
+                      <Download className="h-3 w-3" /> Save
+                    </a>
+                  </div>
+                  <audio controls preload="metadata" src={rec.audioDataUrl} className="h-9 w-full" />
+                </div>
               ))}
             </div>
           )}
