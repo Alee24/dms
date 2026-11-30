@@ -145,7 +145,7 @@ export class BillingService {
     };
   }
 
-  async getAdminBillingSettings() {
+  async getAdminBillingSettings(includeSecrets = false) {
     const eff = await this.getEffectiveMpesaConfig();
     const { cfg } = eff;
     return {
@@ -166,6 +166,13 @@ export class BillingService {
       hasConsumerKey: Boolean(eff.consumerKey),
       hasConsumerSecret: Boolean(eff.consumerSecret),
       hasPasskey: Boolean(eff.passkey),
+      ...(includeSecrets
+        ? {
+            mpesaConsumerKey: eff.consumerKey,
+            mpesaConsumerSecret: eff.consumerSecret,
+            mpesaPasskey: eff.passkey,
+          }
+        : {}),
       mpesaStkConfigured: eff.configured,
       updatedAt: cfg.updatedAt,
     };

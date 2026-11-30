@@ -562,8 +562,9 @@ export class AdminService implements OnModuleInit {
     };
   }
 
-  async getBillingSettings() {
-    return this.billingService.getAdminBillingSettings();
+  async getBillingSettings(admin?: User) {
+    const includeSecrets = !admin || admin.staffRole === StaffRole.SUPER_ADMIN;
+    return this.billingService.getAdminBillingSettings(includeSecrets);
   }
 
   async updateBillingSettings(
@@ -632,7 +633,7 @@ export class AdminService implements OnModuleInit {
       },
     });
 
-    return this.billingService.getAdminBillingSettings();
+    return this.billingService.getAdminBillingSettings(true);
   }
 
   async testMpesaConnection() {

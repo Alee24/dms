@@ -118,8 +118,8 @@ export class AdminController {
 
   @Get('settings/billing')
   @ApiOperation({ summary: 'Read current one-time fee, trial duration, M-Pesa & bank transfer settings.' })
-  getBillingSettings() {
-    return this.adminService.getBillingSettings();
+  getBillingSettings(@Req() req: AuthenticatedUserRequest) {
+    return this.adminService.getBillingSettings(req.authUser!);
   }
 
   @Patch('settings/billing')

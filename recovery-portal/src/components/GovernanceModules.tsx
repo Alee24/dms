@@ -7,6 +7,8 @@ import {
   CreditCard,
   Database,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   FileText,
   Gift,
@@ -1617,10 +1619,11 @@ export const MpesaSettingsView: React.FC<{
     'https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback',
   );
 
-  // Secret inputs — blank means keep existing encrypted credential on server
+  // Saved Daraja credentials — populated from server for Super Admin and kept visible after Save
   const [consumerKey, setConsumerKey] = useState('');
   const [consumerSecret, setConsumerSecret] = useState('');
   const [passkey, setPasskey] = useState('');
+  const [showSecrets, setShowSecrets] = useState(true);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -1642,6 +1645,9 @@ export const MpesaSettingsView: React.FC<{
       setMpesaCallbackUrl(
         cfg.mpesaCallbackUrl || 'https://mulika.kkdes.co.ke/api/v1/billing/mpesa/callback',
       );
+      if (cfg.mpesaConsumerKey !== undefined) setConsumerKey(cfg.mpesaConsumerKey);
+      if (cfg.mpesaConsumerSecret !== undefined) setConsumerSecret(cfg.mpesaConsumerSecret);
+      if (cfg.mpesaPasskey !== undefined) setPasskey(cfg.mpesaPasskey);
     } catch (err) {
       onNotify((err as Error).message);
     } finally {
@@ -1658,6 +1664,9 @@ export const MpesaSettingsView: React.FC<{
     setSaving(true);
     setTestResult(null);
     try {
+      const cleanKey = consumerKey.replace(/\s+/g, '');
+      const cleanSecret = consumerSecret.replace(/\s+/g, '');
+      const cleanPasskey = passkey.replace(/\s+/g, '');
       const payload = {
         feeKes: Number(feeKes) || 100,
         feeUsd: Number(feeUsd) || 1,
@@ -1665,19 +1674,19 @@ export const MpesaSettingsView: React.FC<{
         mpesaAccountName: mpesaAccountName.trim() || 'MULIKA MWIZI',
         mpesaEnv,
         mpesaTransactionType,
-        mpesaShortcode: mpesaShortcode.trim(),
-        mpesaPaybill: mpesaShortcode.trim(),
-        mpesaPartyB: mpesaPartyB.trim() || mpesaShortcode.trim(),
+        mpesaShortcode: mpesaShortcode.replace(/\s+/g, ''),
+        mpesaPaybill: mpesaShortcode.replace(/\s+/g, ''),
+        mpesaPartyB: (mpesaPartyB || mpesaShortcode).replace(/\s+/g, ''),
         mpesaCallbackUrl: mpesaCallbackUrl.trim(),
-        ...(consumerKey.trim() ? { mpesaConsumerKey: consumerKey.trim() } : {}),
-        ...(consumerSecret.trim() ? { mpesaConsumerSecret: consumerSecret.trim() } : {}),
-        ...(passkey.trim() ? { mpesaPasskey: passkey.trim() } : {}),
+        ...(cleanKey ? { mpesaConsumerKey: cleanKey } : {}),
+        ...(cleanSecret ? { mpesaConsumerSecret: cleanSecret } : {}),
+        ...(cleanPasskey ? { mpesaPasskey: cleanPasskey } : {}),
       };
       const updated = await adminApi.updateBillingSettings(token, payload);
       setSettings(updated);
-      setConsumerKey('');
-      setConsumerSecret('');
-      setPasskey('');
+      if (updated.mpesaConsumerKey !== undefined) setConsumerKey(updated.mpesaConsumerKey);
+      if (updated.mpesaConsumerSecret !== undefined) setConsumerSecret(updated.mpesaConsumerSecret);
+      if (updated.mpesaPasskey !== undefined) setPasskey(updated.mpesaPasskey);
       onNotify('M-Pesa Daraja API & pricing settings saved securely (AES-256 encrypted).');
     } catch (err) {
       onNotify((err as Error).message);
@@ -1690,29 +1699,37 @@ export const MpesaSettingsView: React.FC<{
     setTesting(true);
     setTestResult(null);
     try {
-      // If admin typed new credentials or changed environment in the form, save them first before testing
+      const cleanKey = consumerKey.replace(/\s+/g, '');
+      const cleanSecret = consumerSecret.replace(/\s+/g, '');
+      const cleanPasskey = passkey.replace(/\s+/g, '');
+      // Save any pending edits in the form before testing OAuth so we always test what's shown on screen
       const hasPendingFormEdits =
         isSuperAdmin &&
-        (consumerKey.trim().length > 0 ||
-          consumerSecret.trim().length > 0 ||
-          passkey.trim().length > 0 ||
-          (settings && settings.mpesaEnv !== mpesaEnv));
+        Boolean(settings) &&
+        (cleanKey !== (settings?.mpesaConsumerKey ?? '') ||
+          cleanSecret !== (settings?.mpesaConsumerSecret ?? '') ||
+          cleanPasskey !== (settings?.mpesaPasskey ?? '') ||
+          mpesaEnv !== (settings?.mpesaEnv ?? 'production') ||
+          mpesaShortcode.replace(/\s+/g, '') !== (settings?.mpesaShortcode ?? '') ||
+          mpesaPartyB.replace(/\s+/g, '') !== (settings?.mpesaPartyB ?? '') ||
+          mpesaTransactionType !== (settings?.mpesaTransactionType ?? 'CustomerPayBillOnline') ||
+          mpesaCallbackUrl.trim() !== (settings?.mpesaCallbackUrl ?? ''));
       if (hasPendingFormEdits) {
         const updated = await adminApi.updateBillingSettings(token, {
           mpesaEnv,
           mpesaTransactionType,
-          mpesaShortcode: mpesaShortcode.trim(),
-          mpesaPaybill: mpesaShortcode.trim(),
-          mpesaPartyB: mpesaPartyB.trim() || mpesaShortcode.trim(),
+          mpesaShortcode: mpesaShortcode.replace(/\s+/g, ''),
+          mpesaPaybill: mpesaShortcode.replace(/\s+/g, ''),
+          mpesaPartyB: (mpesaPartyB || mpesaShortcode).replace(/\s+/g, ''),
           mpesaCallbackUrl: mpesaCallbackUrl.trim(),
-          ...(consumerKey.trim() ? { mpesaConsumerKey: consumerKey.trim() } : {}),
-          ...(consumerSecret.trim() ? { mpesaConsumerSecret: consumerSecret.trim() } : {}),
-          ...(passkey.trim() ? { mpesaPasskey: passkey.trim() } : {}),
+          ...(cleanKey ? { mpesaConsumerKey: cleanKey } : {}),
+          ...(cleanSecret ? { mpesaConsumerSecret: cleanSecret } : {}),
+          ...(cleanPasskey ? { mpesaPasskey: cleanPasskey } : {}),
         });
         setSettings(updated);
-        setConsumerKey('');
-        setConsumerSecret('');
-        setPasskey('');
+        if (updated.mpesaConsumerKey !== undefined) setConsumerKey(updated.mpesaConsumerKey);
+        if (updated.mpesaConsumerSecret !== undefined) setConsumerSecret(updated.mpesaConsumerSecret);
+        if (updated.mpesaPasskey !== undefined) setPasskey(updated.mpesaPasskey);
       }
       const res = await adminApi.testMpesaConnection(token);
       setTestResult(res);
@@ -1925,10 +1942,29 @@ export const MpesaSettingsView: React.FC<{
               <KeyRound className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
               Safaricom M-Pesa Daraja API Credentials
             </h2>
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
-              <Lock className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> AES-256-GCM
-              Encrypted at Rest
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {isSuperAdmin && (
+                <button
+                  type="button"
+                  onClick={() => setShowSecrets((v) => !v)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-slate-300 bg-white px-3 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                >
+                  {showSecrets ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" /> Hide Codes
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5" /> Show Saved Codes
+                    </>
+                  )}
+                </button>
+              )}
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-[10px] font-semibold text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300">
+                <Lock className="h-3 w-3 text-emerald-600 dark:text-emerald-400" /> AES-256-GCM
+                Encrypted at Rest
+              </span>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3.5 md:grid-cols-2 lg:grid-cols-4">
@@ -2022,15 +2058,12 @@ export const MpesaSettingsView: React.FC<{
               </div>
               <input
                 disabled={!isSuperAdmin}
-                type="password"
-                autoComplete="new-password"
+                type={showSecrets ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
                 value={consumerKey}
                 onChange={(e) => setConsumerKey(e.target.value)}
-                placeholder={
-                  settings?.hasConsumerKey
-                    ? 'Saved — leave blank to keep'
-                    : 'Paste Safaricom Consumer Key'
-                }
+                placeholder="Paste Safaricom Consumer Key"
                 className="field-input w-full font-mono"
               />
             </label>
@@ -2050,15 +2083,12 @@ export const MpesaSettingsView: React.FC<{
               </div>
               <input
                 disabled={!isSuperAdmin}
-                type="password"
-                autoComplete="new-password"
+                type={showSecrets ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
                 value={consumerSecret}
                 onChange={(e) => setConsumerSecret(e.target.value)}
-                placeholder={
-                  settings?.hasConsumerSecret
-                    ? 'Saved — leave blank to keep'
-                    : 'Paste Safaricom Consumer Secret'
-                }
+                placeholder="Paste Safaricom Consumer Secret"
                 className="field-input w-full font-mono"
               />
             </label>
@@ -2078,15 +2108,12 @@ export const MpesaSettingsView: React.FC<{
               </div>
               <input
                 disabled={!isSuperAdmin}
-                type="password"
-                autoComplete="new-password"
+                type={showSecrets ? 'text' : 'password'}
+                autoComplete="off"
+                spellCheck={false}
                 value={passkey}
                 onChange={(e) => setPasskey(e.target.value)}
-                placeholder={
-                  settings?.hasPasskey
-                    ? 'Saved — leave blank to keep'
-                    : 'Paste Safaricom Online Passkey'
-                }
+                placeholder="Paste Safaricom Online Passkey"
                 className="field-input w-full font-mono"
               />
             </label>

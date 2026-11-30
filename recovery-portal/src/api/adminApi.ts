@@ -98,6 +98,9 @@ export interface BillingSettings {
   hasConsumerKey?: boolean;
   hasConsumerSecret?: boolean;
   hasPasskey?: boolean;
+  mpesaConsumerKey?: string;
+  mpesaConsumerSecret?: string;
+  mpesaPasskey?: string;
   mpesaStkConfigured?: boolean;
   updatedAt?: string;
 }
