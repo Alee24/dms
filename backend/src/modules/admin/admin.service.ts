@@ -594,14 +594,14 @@ export class AdminService implements OnModuleInit {
       usdPaymentLink: dto.usdPaymentLink ?? undefined,
     };
 
-    if (dto.mpesaConsumerKey && dto.mpesaConsumerKey.trim().length > 0) {
-      data.mpesaConsumerKeyEnc = encryptSensitiveField(dto.mpesaConsumerKey.trim());
+    if (dto.mpesaConsumerKey && dto.mpesaConsumerKey.replace(/\s+/g, '').length > 0) {
+      data.mpesaConsumerKeyEnc = encryptSensitiveField(dto.mpesaConsumerKey.replace(/\s+/g, ''));
     }
-    if (dto.mpesaConsumerSecret && dto.mpesaConsumerSecret.trim().length > 0) {
-      data.mpesaConsumerSecretEnc = encryptSensitiveField(dto.mpesaConsumerSecret.trim());
+    if (dto.mpesaConsumerSecret && dto.mpesaConsumerSecret.replace(/\s+/g, '').length > 0) {
+      data.mpesaConsumerSecretEnc = encryptSensitiveField(dto.mpesaConsumerSecret.replace(/\s+/g, ''));
     }
-    if (dto.mpesaPasskey && dto.mpesaPasskey.trim().length > 0) {
-      data.mpesaPasskeyEnc = encryptSensitiveField(dto.mpesaPasskey.trim());
+    if (dto.mpesaPasskey && dto.mpesaPasskey.replace(/\s+/g, '').length > 0) {
+      data.mpesaPasskeyEnc = encryptSensitiveField(dto.mpesaPasskey.replace(/\s+/g, ''));
     }
 
     const updated = await this.prisma.billingSettings.update({

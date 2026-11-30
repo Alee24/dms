@@ -37,16 +37,23 @@ function formatKenyaMsisdn(raw: string): string {
 }
 
 function mpesaTimestamp(): string {
-  const d = new Date();
+  // Safaricom Daraja expects East Africa Time (EAT, UTC+3) in YYYYMMDDHHmmss format
+  const d = new Date(Date.now() + 3 * 60 * 60 * 1000);
   const pad = (n: number) => n.toString().padStart(2, '0');
   return (
-    d.getFullYear().toString() +
-    pad(d.getMonth() + 1) +
-    pad(d.getDate()) +
-    pad(d.getHours()) +
-    pad(d.getMinutes()) +
-    pad(d.getSeconds())
+    d.getUTCFullYear().toString() +
+    pad(d.getUTCMonth() + 1) +
+    pad(d.getUTCDate()) +
+    pad(d.getUTCHours()) +
+    pad(d.getUTCMinutes()) +
+    pad(d.getUTCSeconds())
   );
+}
+
+function maskCredential(val: string): string {
+  if (!val) return 'missing';
+  if (val.length <= 8) return `${val.slice(0, 2)}… (${val.length} chars)`;
+  return `${val.slice(0, 4)}…${val.slice(-4)} (${val.length} chars)`;
 }
 
 @Injectable()
@@ -73,7 +80,7 @@ export class BillingService {
   private safeDecrypt(enc: string | null | undefined): string {
     if (!enc) return '';
     try {
-      return decryptSensitiveField(enc).trim();
+      return decryptSensitiveField(enc).replace(/\s+/g, '');
     } catch {
       return '';
     }
@@ -83,24 +90,24 @@ export class BillingService {
     const cfg = await this.getOrCreateBillingSettings();
     const consumerKey =
       this.safeDecrypt(cfg.mpesaConsumerKeyEnc) ||
-      (process.env.MPESA_CONSUMER_KEY ?? '').trim();
+      (process.env.MPESA_CONSUMER_KEY ?? '').replace(/\s+/g, '');
     const consumerSecret =
       this.safeDecrypt(cfg.mpesaConsumerSecretEnc) ||
-      (process.env.MPESA_CONSUMER_SECRET ?? '').trim();
+      (process.env.MPESA_CONSUMER_SECRET ?? '').replace(/\s+/g, '');
     const passkey =
       this.safeDecrypt(cfg.mpesaPasskeyEnc) ||
-      (process.env.MPESA_PASSKEY ?? '').trim();
+      (process.env.MPESA_PASSKEY ?? '').replace(/\s+/g, '');
     const shortcode = (
       cfg.mpesaShortcode ||
       cfg.mpesaPaybill ||
       process.env.MPESA_SHORTCODE ||
       ''
-    ).trim();
+    ).replace(/\s+/g, '');
     const partyB = (
       cfg.mpesaPartyB ||
       process.env.MPESA_PARTY_B ||
       shortcode
-    ).trim();
+    ).replace(/\s+/g, '');
     const env = (
       cfg.mpesaEnv ||
       process.env.MPESA_ENV ||
@@ -164,6 +171,34 @@ export class BillingService {
     };
   }
 
+  private async requestDarajaToken(baseUrl: string, key: string, secret: string) {
+    const authBasic = Buffer.from(`${key}:${secret}`).toString('base64');
+    const res = await fetch(`${baseUrl}/oauth/v1/generate?grant_type=client_credentials`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Basic ${authBasic}`,
+        Accept: 'application/json',
+        'User-Agent': 'DMS-MulikaMwizi/1.0',
+      },
+    });
+    const bodyText = await res.text();
+    let accessToken = '';
+    if (res.ok && bodyText) {
+      try {
+        const parsed = JSON.parse(bodyText) as { access_token?: string };
+        accessToken = parsed.access_token ?? '';
+      } catch {
+        accessToken = '';
+      }
+    }
+    return {
+      ok: res.ok && Boolean(accessToken),
+      status: res.status,
+      bodyText: bodyText.trim(),
+      accessToken,
+    };
+  }
+
   async testMpesaOAuthConnection() {
     const eff = await this.getEffectiveMpesaConfig();
     if (!eff.consumerKey || !eff.consumerSecret) {
@@ -173,38 +208,66 @@ export class BillingService {
         message: 'Consumer Key and Consumer Secret are required before testing Safaricom connection.',
       };
     }
+    const fingerprint = `[Saved Key: ${maskCredential(eff.consumerKey)} | Secret: ${maskCredential(eff.consumerSecret)}]`;
     try {
-      const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
-      const tokenRes = await fetch(
-        `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
-        { headers: { Authorization: `Basic ${authBasic}` } },
+      const primary = await this.requestDarajaToken(
+        eff.baseUrl,
+        eff.consumerKey,
+        eff.consumerSecret,
       );
-      if (!tokenRes.ok) {
-        const bodyText = await tokenRes.text();
+      if (primary.ok) {
+        return {
+          ok: true,
+          environment: eff.env,
+          shortcode: eff.shortcode,
+          passkeyConfigured: Boolean(eff.passkey),
+          message: `Connected successfully to Safaricom M-Pesa Daraja (${eff.env.toUpperCase()})! ${fingerprint}${
+            eff.passkey && eff.shortcode
+              ? ' Ready to send live payment prompts.'
+              : ' Please also save Shortcode and Passkey to send payment prompts.'
+          }`,
+        };
+      }
+
+      // Smart diagnostics when Safaricom returns HTTP 400 (often with an empty body):
+      // 1. Check if Consumer Key & Consumer Secret were accidentally swapped
+      const swapped = await this.requestDarajaToken(
+        eff.baseUrl,
+        eff.consumerSecret,
+        eff.consumerKey,
+      ).catch(() => null);
+      if (swapped?.ok) {
         return {
           ok: false,
           environment: eff.env,
-          message: `Safaricom Daraja rejected credentials (HTTP ${tokenRes.status}): ${bodyText.slice(0, 180)}`,
+          message: `Your Consumer Key and Consumer Secret are SWAPPED! Paste the Consumer Key into the Consumer Key box and the Consumer Secret into the Consumer Secret box, then click Save. ${fingerprint}`,
         };
       }
-      const tokenJson = (await tokenRes.json()) as { access_token?: string };
-      if (!tokenJson.access_token) {
+
+      // 2. Check if credentials belong to the OTHER Safaricom environment (Sandbox vs Production)
+      const altEnv = eff.env === 'production' ? 'sandbox' : 'production';
+      const altUrl =
+        altEnv === 'sandbox'
+          ? 'https://sandbox.safaricom.co.ke'
+          : 'https://api.safaricom.co.ke';
+      const altAttempt = await this.requestDarajaToken(
+        altUrl,
+        eff.consumerKey,
+        eff.consumerSecret,
+      ).catch(() => null);
+      if (altAttempt?.ok) {
         return {
           ok: false,
           environment: eff.env,
-          message: 'Safaricom responded without an access token.',
+          message: `Environment mismatch! These Consumer Key & Secret work on Safaricom ${altEnv.toUpperCase()}, NOT ${eff.env.toUpperCase()}. Either switch "Safaricom Environment" to ${altEnv === 'sandbox' ? 'Sandbox (Testing)' : 'Production (Live)'} and Save, or paste your approved ${eff.env.toUpperCase()} keys from developer.safaricom.co.ke. ${fingerprint}`,
         };
       }
+
+      const detail = primary.bodyText ? `: ${primary.bodyText.slice(0, 180)}` : '';
       return {
-        ok: true,
+        ok: false,
         environment: eff.env,
-        shortcode: eff.shortcode,
-        passkeyConfigured: Boolean(eff.passkey),
-        message: `Connected successfully to Safaricom M-Pesa Daraja (${eff.env.toUpperCase()})!${
-          eff.passkey && eff.shortcode
-            ? ' Ready to send live payment prompts.'
-            : ' Please also save Shortcode and Passkey to send payment prompts.'
-        }`,
+        message: `Safaricom Daraja (${eff.env.toUpperCase()}) rejected your Consumer Key / Consumer Secret (HTTP ${primary.status}${detail}). Verify on developer.safaricom.co.ke that you copied the exact ${eff.env.toUpperCase()} app Consumer Key & Secret (not the Passkey or Shortcode) and that your app is Approved/Active with Lipa Na M-Pesa Online enabled. ${fingerprint}`,
       };
     } catch (err) {
       return {
@@ -235,27 +298,17 @@ export class BillingService {
     const amount = Math.max(1, Math.min(10000, Math.round(amountKes || 1)));
 
     try {
-      const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
-      const tokenRes = await fetch(
-        `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
-        { headers: { Authorization: `Basic ${authBasic}` } },
+      const tokenRes = await this.requestDarajaToken(
+        eff.baseUrl,
+        eff.consumerKey,
+        eff.consumerSecret,
       );
       if (!tokenRes.ok) {
-        const bodyText = await tokenRes.text();
         return {
           ok: false,
           environment: eff.env,
           stage: 'OAUTH',
-          message: `OAuth failed (HTTP ${tokenRes.status}): ${bodyText.slice(0, 220)}`,
-        };
-      }
-      const tokenJson = (await tokenRes.json()) as { access_token?: string };
-      if (!tokenJson.access_token) {
-        return {
-          ok: false,
-          environment: eff.env,
-          stage: 'OAUTH',
-          message: 'Safaricom OAuth returned no access_token.',
+          message: `OAuth failed (HTTP ${tokenRes.status}${tokenRes.bodyText ? `: ${tokenRes.bodyText.slice(0, 180)}` : ''}). Click "Test OAuth Connection" above for exact credential diagnosis.`,
         };
       }
 
@@ -279,8 +332,10 @@ export class BillingService {
       const stkRes = await fetch(`${eff.baseUrl}/mpesa/stkpush/v1/processrequest`, {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${tokenJson.access_token}`,
+          Authorization: `Bearer ${tokenRes.accessToken}`,
           'Content-Type': 'application/json',
+          Accept: 'application/json',
+          'User-Agent': 'DMS-MulikaMwizi/1.0',
         },
         body: JSON.stringify(stkBody),
       });
@@ -455,19 +510,15 @@ export class BillingService {
       };
     }
 
-    const authBasic = Buffer.from(`${eff.consumerKey}:${eff.consumerSecret}`).toString('base64');
-    const tokenRes = await fetch(
-      `${eff.baseUrl}/oauth/v1/generate?grant_type=client_credentials`,
-      { headers: { Authorization: `Basic ${authBasic}` } },
+    const tokenRes = await this.requestDarajaToken(
+      eff.baseUrl,
+      eff.consumerKey,
+      eff.consumerSecret,
     );
     if (!tokenRes.ok) {
       throw new BadRequestException(
-        'Could not authenticate with Safaricom M-Pesa API. Please verify M-Pesa API settings in the Admin Console.',
+        `Could not authenticate with Safaricom M-Pesa API (HTTP ${tokenRes.status}). Please verify M-Pesa API settings in the Admin Console.`,
       );
-    }
-    const tokenJson = (await tokenRes.json()) as { access_token?: string };
-    if (!tokenJson.access_token) {
-      throw new BadRequestException('Missing M-Pesa OAuth token.');
     }
 
     const timestamp = mpesaTimestamp();
@@ -490,8 +541,10 @@ export class BillingService {
     const stkRes = await fetch(`${eff.baseUrl}/mpesa/stkpush/v1/processrequest`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${tokenJson.access_token}`,
+        Authorization: `Bearer ${tokenRes.accessToken}`,
         'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'User-Agent': 'DMS-MulikaMwizi/1.0',
       },
       body: JSON.stringify(stkBody),
     });

@@ -1690,6 +1690,30 @@ export const MpesaSettingsView: React.FC<{
     setTesting(true);
     setTestResult(null);
     try {
+      // If admin typed new credentials or changed environment in the form, save them first before testing
+      const hasPendingFormEdits =
+        isSuperAdmin &&
+        (consumerKey.trim().length > 0 ||
+          consumerSecret.trim().length > 0 ||
+          passkey.trim().length > 0 ||
+          (settings && settings.mpesaEnv !== mpesaEnv));
+      if (hasPendingFormEdits) {
+        const updated = await adminApi.updateBillingSettings(token, {
+          mpesaEnv,
+          mpesaTransactionType,
+          mpesaShortcode: mpesaShortcode.trim(),
+          mpesaPaybill: mpesaShortcode.trim(),
+          mpesaPartyB: mpesaPartyB.trim() || mpesaShortcode.trim(),
+          mpesaCallbackUrl: mpesaCallbackUrl.trim(),
+          ...(consumerKey.trim() ? { mpesaConsumerKey: consumerKey.trim() } : {}),
+          ...(consumerSecret.trim() ? { mpesaConsumerSecret: consumerSecret.trim() } : {}),
+          ...(passkey.trim() ? { mpesaPasskey: passkey.trim() } : {}),
+        });
+        setSettings(updated);
+        setConsumerKey('');
+        setConsumerSecret('');
+        setPasskey('');
+      }
       const res = await adminApi.testMpesaConnection(token);
       setTestResult(res);
       onNotify(res.message);
