@@ -7,6 +7,7 @@ import {
   HttpStatus,
   Param,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -69,6 +70,23 @@ export class AuthController {
   @ApiOperation({ summary: 'Return current user profile, license/trial status, linked devices, and payments.' })
   me(@Req() req: AuthenticatedUserRequest) {
     return this.authService.getMe(req.authUser!);
+  }
+
+  @Get('my-photos')
+  @UseGuards(UserAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({
+    summary:
+      'Return all Alert Mode recovery photos captured across the signed-in user’s linked devices.',
+  })
+  myPhotos(
+    @Req() req: AuthenticatedUserRequest,
+    @Query('limit') limit?: string,
+  ) {
+    return this.authService.listMyPhotos(
+      req.authUser!,
+      limit ? Number(limit) : 40,
+    );
   }
 
   @Post('request-trial')

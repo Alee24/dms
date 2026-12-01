@@ -80,7 +80,7 @@ class LocationSyncWorker(
                 put("isCharging", battery["isCharging"])
                 put("powerSaveMode", battery["powerSaveMode"])
                 put("connectivityStatus", conn["statusLabel"])
-                put("appVersion", "1.0.2")
+                put("appVersion", "1.0.3")
                 put("recordedAt", isoUtc(System.currentTimeMillis()))
             }
             postJson("$serverBaseUrl/api/v1/sync/status", appDeviceId, keyId, deviceSecret, statusBody)

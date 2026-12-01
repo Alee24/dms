@@ -608,4 +608,74 @@ export class AuthService {
         'Your DMS Mulika Mwizi account and all associated device recovery records have been permanently deleted.',
     };
   }
+
+  /**
+   * Returns all saved Alert Mode recovery photos (and latest triggered locations)
+   * across every Android device linked to the signed-in user's account, so the
+   * user sees photos taken while their phone was lost as soon as they log in.
+   */
+  async listMyPhotos(user: User, limit = 40) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 40, 1), 100);
+    const links = await this.prisma.deviceAccountAssociation.findMany({
+      where: { userId: user.id, unlinkedAt: null },
+      select: { deviceId: true },
+    });
+    const deviceIds = links.map((l) => l.deviceId);
+    if (deviceIds.length === 0) {
+      return { total: 0, photos: [] };
+    }
+
+    const photos = await this.prisma.recoveryPhoto.findMany({
+      where: { deviceId: { in: deviceIds } },
+      orderBy: { recordedAt: 'desc' },
+      take: safeLimit,
+      include: {
+        device: {
+          select: {
+            id: true,
+            appDeviceId: true,
+            nickname: true,
+            manufacturer: true,
+            model: true,
+          },
+        },
+        incident: {
+          select: {
+            id: true,
+            clientIncidentId: true,
+            status: true,
+            triggerSource: true,
+          },
+        },
+      },
+    });
+
+    return {
+      total: photos.length,
+      photos: photos.map((p) => {
+        const deviceLabel =
+          p.device.nickname ||
+          [p.device.manufacturer, p.device.model].filter(Boolean).join(' ') ||
+          p.device.appDeviceId;
+        return {
+          id: p.id,
+          clientPhotoId: p.clientPhotoId,
+          deviceId: p.deviceId,
+          appDeviceId: p.device.appDeviceId,
+          deviceLabel,
+          incidentId: p.incidentId,
+          incidentCode: p.incident?.clientIncidentId ?? null,
+          incidentStatus: p.incident?.status ?? null,
+          triggerReason: p.triggerReason,
+          mimeType: p.mimeType,
+          imageBase64: p.imageBase64,
+          imageDataUrl: `data:${p.mimeType};base64,${p.imageBase64}`,
+          byteSize: p.byteSize,
+          batteryPercent: p.batteryPercent,
+          recordedAt: p.recordedAt.toISOString(),
+          uploadedAt: p.uploadedAt.toISOString(),
+        };
+      }),
+    };
+  }
 }

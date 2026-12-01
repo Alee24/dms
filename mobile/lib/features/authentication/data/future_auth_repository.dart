@@ -34,6 +34,7 @@ class MulikaAccountRepository {
   static const _kCachedBilling = 'mulika_cached_billing_json';
   static const _kCachedPayments = 'mulika_cached_payments_json';
   static const _kCachedTotalAlerts = 'mulika_cached_total_alerts';
+  static const _kCachedRecoveryPhotos = 'mulika_cached_recovery_photos_json';
   static const _kLastIdentifier = 'mulika_last_identifier';
   static const _kOfflinePassword = 'mulika_keystore_password_mirror';
 
@@ -128,6 +129,28 @@ class MulikaAccountRepository {
     return 0;
   }
 
+  Future<List<UserRecoveryPhoto>> getCachedRecoveryPhotos() async {
+    try {
+      final raw = await _db.getSetting(_kCachedRecoveryPhotos);
+      if (raw != null && raw.isNotEmpty) {
+        final list = jsonDecode(raw) as List;
+        return list
+            .whereType<Map>()
+            .map((m) => UserRecoveryPhoto.fromJson(Map<String, dynamic>.from(m)))
+            .toList();
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> _saveCachedRecoveryPhotos(List<UserRecoveryPhoto> photos) async {
+    try {
+      // Cache up to latest 16 recovery photos locally so the user can view them offline too
+      final trimmed = photos.take(16).map((p) => p.toJson()).toList();
+      await _db.setSetting(_kCachedRecoveryPhotos, jsonEncode(trimmed));
+    } catch (_) {}
+  }
+
   Future<bool> hasPersistedSession() async {
     final token = await getToken();
     if (token != null && token.isNotEmpty) return true;
@@ -190,6 +213,7 @@ class MulikaAccountRepository {
       await _db.setSetting(_kCachedUser, '');
       await _db.setSetting(_kCachedPayments, '[]');
       await _db.setSetting(_kCachedTotalAlerts, '0');
+      await _db.setSetting(_kCachedRecoveryPhotos, '[]');
     } catch (_) {}
   }
 
@@ -356,6 +380,40 @@ class MulikaAccountRepository {
         message: _extractError(e, 'Could not refresh account status.'),
         cause: e,
       );
+    }
+  }
+
+  Future<List<UserRecoveryPhoto>> fetchMyRecoveryPhotos({
+    int limit = 40,
+    bool allowSilentReauth = true,
+  }) async {
+    final token = await getToken();
+    if (token == null || token.isEmpty) {
+      return const [];
+    }
+    try {
+      final res = await _dio.get<Map<String, dynamic>>(
+        '/api/v1/auth/my-photos',
+        queryParameters: {'limit': limit},
+        options: Options(headers: {'Authorization': 'Bearer $token'}),
+      );
+      final data = res.data ?? const {};
+      final photos = ((data['photos'] as List?) ?? const [])
+          .whereType<Map>()
+          .map((m) => UserRecoveryPhoto.fromJson(Map<String, dynamic>.from(m)))
+          .toList();
+      await _saveCachedRecoveryPhotos(photos);
+      return photos;
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 401 && allowSilentReauth) {
+        final renewed = await _trySilentReLogin();
+        if (renewed) {
+          return fetchMyRecoveryPhotos(limit: limit, allowSilentReauth: false);
+        }
+      }
+      return getCachedRecoveryPhotos();
+    } catch (_) {
+      return getCachedRecoveryPhotos();
     }
   }
 
@@ -580,15 +638,19 @@ final mulikaAccountRepositoryProvider = Provider<MulikaAccountRepository>((ref) 
 class MulikaAccountState {
   const MulikaAccountState({
     this.loading = false,
+    this.loadingPhotos = false,
     this.user,
     this.billing = const BillingConfig(),
     this.payments = const [],
+    this.photos = const [],
     this.totalAlerts = 0,
   });
 
   final bool loading;
+  final bool loadingPhotos;
   final MulikaUser? user;
   final BillingConfig billing;
+  final List<UserRecoveryPhoto> photos;
   final List<UserPaymentRecord> payments;
   final int totalAlerts;
 
@@ -597,17 +659,21 @@ class MulikaAccountState {
 
   MulikaAccountState copyWith({
     bool? loading,
+    bool? loadingPhotos,
     MulikaUser? user,
     bool clearUser = false,
     BillingConfig? billing,
     List<UserPaymentRecord>? payments,
+    List<UserRecoveryPhoto>? photos,
     int? totalAlerts,
   }) {
     return MulikaAccountState(
       loading: loading ?? this.loading,
+      loadingPhotos: loadingPhotos ?? this.loadingPhotos,
       user: clearUser ? null : (user ?? this.user),
       billing: billing ?? this.billing,
       payments: payments ?? this.payments,
+      photos: photos ?? this.photos,
       totalAlerts: totalAlerts ?? this.totalAlerts,
     );
   }
@@ -620,12 +686,13 @@ class MulikaAccountController extends StateNotifier<MulikaAccountState> {
 
   final MulikaAccountRepository _repo;
 
-  /// Immediately restores persisted user, subscription, billing & payments from
+  /// Immediately restores persisted user, subscription, billing, payments & recovery photos from
   /// local storage (instant & works 100% offline).
   Future<bool> hydrateLocal() async {
     final cached = await _repo.getCachedUser();
     final cachedBilling = await _repo.getCachedBillingConfig();
     final cachedPayments = await _repo.getCachedPayments();
+    final cachedPhotos = await _repo.getCachedRecoveryPhotos();
     final cachedAlerts = await _repo.getCachedTotalAlerts();
     state = state.copyWith(
       loading: false,
@@ -633,6 +700,7 @@ class MulikaAccountController extends StateNotifier<MulikaAccountState> {
       clearUser: cached == null,
       billing: cachedBilling,
       payments: cachedPayments,
+      photos: cachedPhotos,
       totalAlerts: cachedAlerts,
     );
     return cached != null;
@@ -642,12 +710,13 @@ class MulikaAccountController extends StateNotifier<MulikaAccountState> {
     // 1. Hydrate local persistent data immediately (never lose data when offline)
     await hydrateLocal();
 
-    // 2. Sync fresh billing config and user profile in background
+    // 2. Sync fresh billing config, user profile & saved lost-mode photos in background
     final cfg = await _repo.fetchBillingConfig();
     state = state.copyWith(billing: cfg);
 
     final token = await _repo.getToken();
     if (token != null && token.isNotEmpty) {
+      state = state.copyWith(loadingPhotos: true);
       try {
         final (fresh, payments, alerts) = await _repo.refreshProfile();
         state = state.copyWith(
@@ -659,19 +728,39 @@ class MulikaAccountController extends StateNotifier<MulikaAccountState> {
       } catch (_) {
         // Keep persisted local user & subscription intact when offline/unreachable
       }
+      try {
+        final photos = await _repo.fetchMyRecoveryPhotos();
+        state = state.copyWith(photos: photos, loadingPhotos: false);
+      } catch (_) {
+        state = state.copyWith(loadingPhotos: false);
+      }
+    }
+  }
+
+  Future<void> refreshPhotos() async {
+    state = state.copyWith(loadingPhotos: true);
+    try {
+      final photos = await _repo.fetchMyRecoveryPhotos();
+      state = state.copyWith(photos: photos, loadingPhotos: false);
+    } catch (_) {
+      state = state.copyWith(loadingPhotos: false);
     }
   }
 
   void setSignedInUser(MulikaUser user) {
     state = state.copyWith(loading: false, user: user);
+    // Immediately load profile, payments, and all saved lost-mode photos after login
+    Future.microtask(refresh);
   }
 
   Future<void> signOut() async {
     await _repo.logout();
     state = state.copyWith(
       loading: false,
+      loadingPhotos: false,
       clearUser: true,
       payments: const [],
+      photos: const [],
       totalAlerts: 0,
     );
   }

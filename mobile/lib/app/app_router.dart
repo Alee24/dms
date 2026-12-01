@@ -15,6 +15,7 @@ import '../features/location/presentation/locate_dashboard_screen.dart';
 import '../features/lost_mode/presentation/lost_mode_preview_screen.dart';
 import '../features/onboarding/presentation/pre_login_onboarding_screen.dart';
 import '../features/permissions/presentation/permissions_screen.dart';
+import '../features/photos/presentation/recovery_photos_screen.dart';
 import '../features/protection/presentation/minimal_setup_screen.dart';
 import '../features/protection/presentation/protection_dashboard_screen.dart';
 import '../features/recovery/presentation/local_recovery_screen.dart';
@@ -132,6 +133,11 @@ GoRouter createDmsRouter() {
         path: '/lost-mode-preview',
         parentNavigatorKey: _rootNavKey,
         builder: (_, __) => const LostModePreviewScreen(),
+      ),
+      GoRoute(
+        path: '/photos',
+        parentNavigatorKey: _rootNavKey,
+        builder: (_, __) => const RecoveryPhotosScreen(),
       ),
       // Future Authentication routes: only reachable when explicitly enabled via AppFeatures
       if (AppFeatures.authenticationEnabled) ...[

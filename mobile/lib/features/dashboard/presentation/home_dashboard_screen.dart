@@ -10,6 +10,7 @@ import '../../../shared/models/dms_models.dart';
 import '../../../shared/providers/dms_providers.dart';
 import '../../../shared/widgets/live_mode_dialogs.dart';
 import '../../authentication/data/future_auth_repository.dart';
+import '../../photos/presentation/recovery_photos_screen.dart';
 
 class HomeDashboardScreen extends ConsumerWidget {
   const HomeDashboardScreen({super.key});
@@ -260,6 +261,10 @@ class HomeDashboardScreen extends ConsumerWidget {
                   }
                 },
               ),
+              const SizedBox(height: DmsSpacing.md),
+
+              // 1B. SAVED ALERT-MODE RECOVERY PHOTOS (Appears automatically once logged in)
+              const RecoveryPhotosStripCard(),
               const SizedBox(height: DmsSpacing.md),
 
               // 2. TRANSPARENT PRIVACY & SENSORS OVERVIEW (Replaces homepage logo)
@@ -531,6 +536,11 @@ class HomeDashboardScreen extends ConsumerWidget {
                       icon: Icons.payments_rounded,
                       label: 'Subscription',
                       onTap: () => context.push('/auth/account'),
+                    ),
+                    _QuickActionBtn(
+                      icon: Icons.photo_camera_front_rounded,
+                      label: 'Lost Photos (${acc.photos.length})',
+                      onTap: () => context.push('/photos'),
                     ),
                   ],
                 ),

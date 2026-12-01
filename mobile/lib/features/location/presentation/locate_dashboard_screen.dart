@@ -8,6 +8,7 @@ import '../../../design_system/tokens/dms_colors.dart';
 import '../../../design_system/widgets/dms_glass_scaffold.dart';
 import '../../../design_system/widgets/dms_section_card.dart';
 import '../../../shared/providers/dms_providers.dart';
+import '../../photos/presentation/recovery_photos_screen.dart';
 
 class LocateDashboardScreen extends ConsumerStatefulWidget {
   const LocateDashboardScreen({super.key});
@@ -226,6 +227,10 @@ class _LocateDashboardScreenState extends ConsumerState<LocateDashboardScreen> {
                 ],
               ),
             ),
+            const SizedBox(height: DmsSpacing.md),
+
+            // 2B. Saved Lost-Mode Front-Camera Photos (shown right alongside the map)
+            const RecoveryPhotosStripCard(maxPreview: 12),
             const SizedBox(height: DmsSpacing.md),
 
             // 3. Recovery Portal Cloud Sync (Optional, Collapsible)

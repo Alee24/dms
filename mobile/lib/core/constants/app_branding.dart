@@ -6,7 +6,7 @@ class AppBranding {
   static const String tagline = 'One secret alert. Immediate local awareness.';
   static const String developer = 'KK Dynamic Enterprise Solutions Ltd.';
   static const String packageId = 'ke.co.kkdes.dms';
-  static const String appVersion = '1.0.2';
+  static const String appVersion = '1.0.3';
   static const String policyVersion = '2026.2';
   static const String defaultServerUrl = 'https://mulika.kkdes.co.ke';
 
